@@ -14,10 +14,14 @@ Uso (desde la carpeta backend, con el entorno virtual activo):
   python scripts/simularSensores.py --una-vez          manda una sola ronda y termina
   python scripts/simularSensores.py --todos            incluye el sensor 4
   python scripts/simularSensores.py --url https://xxxx.execute-api.us-east-1.amazonaws.com/dev --api-key XXXX
+
+POST /lecturas exige la llave de sensores en el encabezado x-api-key. Por defecto se
+toma de SENSOR_API_KEY en el .env (la misma que usa la API local); --api-key la reemplaza.
 """
 import argparse
 import json
 import math
+import os
 import random
 import sys
 import time
@@ -28,6 +32,10 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
+
+from dotenv import load_dotenv  # noqa: E402
+
+load_dotenv(RAIZ / ".env")
 
 from scripts.cargarLecturas import PERFILES, SENSOR_SIN_SENAL, SENSORES  # noqa: E402
 
@@ -97,11 +105,17 @@ def main(argumentos=None):
     parser.add_argument("--cada", type=int, default=300, help="Segundos entre rondas (300 = 5 minutos).")
     parser.add_argument("--una-vez", action="store_true", help="Manda una sola ronda y termina.")
     parser.add_argument("--todos", action="store_true", help=f"Incluye el sensor {SENSOR_SIN_SENAL}.")
-    parser.add_argument("--api-key", help="API key de los sensores (solo en AWS).")
+    parser.add_argument(
+        "--api-key",
+        default=os.environ.get("SENSOR_API_KEY") or None,
+        help="Llave de los sensores (por defecto SENSOR_API_KEY del .env).",
+    )
     args = parser.parse_args(argumentos)
     if args.cada < 10:
         parser.error("--cada debe ser de al menos 10 segundos.")
 
+    if not args.api_key:
+        print("Aviso: no hay llave de sensores (SENSOR_API_KEY o --api-key); la API responderá 401.")
     azar = random.Random()
     print(f"Simulando {len(sensores_activos(args.todos))} sensores contra {args.url}. Ctrl + C para salir.")
     if args.una_vez:

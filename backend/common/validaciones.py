@@ -4,6 +4,7 @@ import json
 from decimal import Decimal, InvalidOperation
 from urllib.parse import unquote
 
+from common.api import SolicitudInvalida
 from common.fechas import formatear_fecha, parsear_fecha
 
 HUMEDAD_MIN, HUMEDAD_MAX = Decimal("0"), Decimal("100")
@@ -11,18 +12,18 @@ TEMPERATURA_MIN, TEMPERATURA_MAX = Decimal("-40"), Decimal("85")
 
 
 def leer_cuerpo(evento):
-    """Devuelve el JSON del cuerpo como diccionario. Lanza ValueError si viene mal."""
+    """Devuelve el JSON del cuerpo como diccionario. Lanza SolicitudInvalida (400) si viene mal."""
     cuerpo = evento.get("body")
     if cuerpo is None:
-        raise ValueError("Falta el cuerpo de la petición.")
+        raise SolicitudInvalida("Falta el cuerpo de la petición.")
     if evento.get("isBase64Encoded"):
         cuerpo = base64.b64decode(cuerpo).decode("utf-8")
     try:
         datos = json.loads(cuerpo)
     except (TypeError, ValueError):
-        raise ValueError("El cuerpo debe ser un JSON válido.")
+        raise SolicitudInvalida("El cuerpo debe ser un JSON válido.")
     if not isinstance(datos, dict):
-        raise ValueError("El cuerpo debe ser un objeto JSON.")
+        raise SolicitudInvalida("El cuerpo debe ser un objeto JSON.")
     return datos
 
 

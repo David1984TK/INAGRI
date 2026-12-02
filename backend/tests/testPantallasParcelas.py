@@ -10,6 +10,7 @@ from common.fechas import formatear_fecha
 from lambdas.catalogo import obtenerParcelasProductor, obtenerSensoresParcela
 from tests.conexionFalsa import ConexionFalsa
 from tests.tablaLecturasFalsa import TablaLecturasFalsa
+from tests.sesiones import admin, productor  # noqa: F401
 
 AHORA = datetime(2026, 11, 26, 18, 0, tzinfo=timezone.utc)
 RANGO_FRIJOL = {"humedad_min": Decimal("40"), "humedad_max": Decimal("65"),
@@ -35,8 +36,15 @@ def _preparar(monkeypatch, modulo, conexion, tabla):
     return conexion
 
 
-def _evento(id_ruta):
+def _evento_base(id_ruta):
     return {"pathParameters": {"id": id_ruta}}
+
+
+def _evento(*args, sesion=None, **kwargs):
+    """Evento con sesión de administrador, salvo que se indique otra (sesion=productor(...))."""
+    evento = _evento_base(*args, **kwargs)
+    evento["headers"] = admin() if sesion is None else sesion
+    return evento
 
 
 # ---------- GET /productores/{id}/parcelas (Mis parcelas) ----------

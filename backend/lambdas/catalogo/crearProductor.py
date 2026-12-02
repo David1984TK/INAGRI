@@ -1,5 +1,6 @@
 """POST /productores: registra un productor y su cuenta de acceso (pantalla de Altas).
 
+Solo el administrador.
 Cuerpo: nombre y correo (obligatorios), telefono, comunidad y estatus ('activo' o 'inactivo').
 
 En una sola transacción se crean dos registros en RDS:
@@ -8,59 +9,35 @@ En una sola transacción se crean dos registros en RDS:
 La contraseña temporal se regresa UNA sola vez en la respuesta, para que el administrador
 se la entregue al productor. Al entrar por primera vez, el sistema le pide cambiarla.
 """
-import logging
-
-import psycopg2
 from psycopg2 import errors
 
-from common.catalogo import fila_publica, validar_productor
-from common.rds import obtener_conexion
-from common.respuestas import error, respuesta
+from common.api import ADMIN, endpoint, exigir
+from common.catalogo import COLUMNAS_PRODUCTOR, fila_publica, sql_insertar, validar_productor
+from common.rds import obtener_conexion, transaccion
+from common.respuestas import respuesta
 from common.seguridad import cifrar_contrasena, generar_contrasena_temporal
 from common.validaciones import leer_cuerpo
 
-logger = logging.getLogger()
-logger.setLevel(logging.INFO)
-
-COLUMNAS = "id_productor, nombre, telefono, correo, comunidad, estatus, fecha_alta"
 SQL_USUARIO = """
     INSERT INTO usuarios (nombre, correo, hash_contrasena, rol, id_productor, debe_cambiar_contrasena)
     VALUES (%s, %s, %s, 'productor', %s, TRUE)
 """
+ERRORES = {errors.UniqueViolation: (409, "Ya existe una cuenta con ese correo.")}
 
 
-def lambda_handler(evento, contexto):
-    try:
-        datos = leer_cuerpo(evento)
-    except ValueError as e:
-        return error(400, str(e))
-
-    valores, problema = validar_productor(datos)
-    if problema:
-        return error(400, problema)
-
-    # Los nombres de columna vienen de una lista fija (CAMPOS_PRODUCTOR), no del usuario.
-    columnas = list(valores)
-    sql = (
-        f"INSERT INTO productores ({', '.join(columnas)}) "
-        f"VALUES ({', '.join(['%s'] * len(columnas))}) RETURNING {COLUMNAS}"
-    )
+@endpoint(roles=(ADMIN,))
+def lambda_handler(evento, contexto, sesion):
+    valores = exigir(validar_productor(leer_cuerpo(evento)))
+    sql, parametros = sql_insertar("productores", valores, COLUMNAS_PRODUCTOR)
     contrasena_temporal = generar_contrasena_temporal()
 
-    try:
-        conexion = obtener_conexion()
-        with conexion, conexion.cursor() as cursor:
-            cursor.execute(sql, [valores[c] for c in columnas])
-            fila = cursor.fetchone()
-            cursor.execute(
-                SQL_USUARIO,
-                [fila["nombre"], fila["correo"], cifrar_contrasena(contrasena_temporal), fila["id_productor"]],
-            )
-    except errors.UniqueViolation:
-        return error(409, "Ya existe una cuenta con ese correo.")
-    except psycopg2.Error:
-        logger.exception("Error de RDS al registrar el productor")
-        return error(500, "No se pudo registrar el productor.")
+    with transaccion(obtener_conexion, "No se pudo registrar el productor.", ERRORES) as cursor:
+        cursor.execute(sql, parametros)
+        fila = cursor.fetchone()
+        cursor.execute(
+            SQL_USUARIO,
+            [fila["nombre"], fila["correo"], cifrar_contrasena(contrasena_temporal), fila["id_productor"]],
+        )
 
     return respuesta(
         201,

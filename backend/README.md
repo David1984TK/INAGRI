@@ -45,7 +45,7 @@ pytest
 
 ## Correr todo en local (sin gastar en AWS)
 
-Hace falta Docker Desktop. En `.env` pon una contraseña en `DB_PASSWORD`, otra en `DB_ADMIN_PASSWORD` y una llave de al menos 32 caracteres en `TOKEN_SECRET`.
+Hace falta Docker Desktop. En `.env` pon una contraseña en `DB_PASSWORD`, otra en `DB_ADMIN_PASSWORD`, una llave de al menos 32 caracteres en `TOKEN_SECRET` y otra en `SENSOR_API_KEY`.
 
 1. Levantar Postgres (en lugar de RDS) y DynamoDB Local. La primera vez se crean las tablas, el usuario limitado y los datos de demostración (`sql/`).
 
@@ -66,9 +66,9 @@ Hace falta Docker Desktop. En `.env` pon una contraseña en `DB_PASSWORD`, otra 
    python scripts/servidorLocal.py
    ```
 
-   Queda en `http://localhost:3001`. Ejemplos: `GET /productores/1/parcelas`, `GET /sensores/3/lecturas?horas=24`.
+   Queda en `http://localhost:3001`. Ejemplos: `GET /productores/1/parcelas`, `GET /sensores/3/lecturas?horas=24`. Primero inicia sesión con `POST /auth/login` y manda el token en `Authorization: Bearer <token>`.
 
-4. En otra terminal (también con `.venv` activo), encender el simulador de sensores. Manda una lectura por sensor cada 5 minutos a `POST /lecturas`, como lo harían los sensores reales. Sin él, todos los sensores salen "sin señal", porque `cargarLecturas.py` solo deja lecturas de cada hora.
+4. En otra terminal (también con `.venv` activo), encender el simulador de sensores. Manda una lectura por sensor cada 5 minutos a `POST /lecturas`, como lo harían los sensores reales, con la llave `SENSOR_API_KEY` del `.env`. Sin él, todos los sensores salen "sin señal", porque `cargarLecturas.py` solo deja lecturas de cada hora.
 
    ```bash
    python scripts/simularSensores.py
@@ -82,24 +82,29 @@ Importante: mientras `DYNAMODB_ENDPOINT_URL` tenga valor, los scripts usan Dynam
 
 ## Endpoints
 
-| Método | Ruta | Lambda | Base |
-|---|---|---|---|
-| POST | `/auth/login` | `auth/iniciarSesion` | RDS |
-| PUT | `/auth/contrasena` | `auth/cambiarContrasena` | RDS |
-| POST | `/lecturas` | `lecturas/crearLectura` | DynamoDB |
-| GET | `/sensores/{id}/lecturas?horas=24` | `lecturas/obtenerLecturas` | DynamoDB |
-| PUT | `/sensores/{id}/lecturas/{fechaHora}` | `lecturas/actualizarLectura` | DynamoDB |
-| DELETE | `/sensores/{id}/lecturas/{fechaHora}` | `lecturas/eliminarLectura` | DynamoDB |
-| GET | `/productores` y `/productores/{id}` | `catalogo/obtenerProductores` | RDS |
-| POST | `/productores` (también crea su cuenta) | `catalogo/crearProductor` | RDS |
-| PUT | `/productores/{id}` | `catalogo/actualizarProductor` | RDS |
-| DELETE | `/productores/{id}` | `catalogo/eliminarProductor` | RDS |
-| GET | `/productores/{id}/parcelas` (Mis parcelas) | `catalogo/obtenerParcelasProductor` | RDS + DynamoDB |
-| GET | `/parcelas` y `/parcelas/{id}` | `catalogo/obtenerParcelas` | RDS |
-| GET | `/parcelas/{id}/sensores` (Detalle de parcela) | `catalogo/obtenerSensoresParcela` | RDS + DynamoDB |
-| POST | `/parcelas` | `catalogo/crearParcela` | RDS |
-| PUT | `/parcelas/{id}` | `catalogo/actualizarParcela` | RDS |
-| DELETE | `/parcelas/{id}` | `catalogo/eliminarParcela` | RDS |
+Todos piden sesión (`Authorization: Bearer <token>`) salvo el login. Sin token o con uno vencido responden 401; sin permiso, 403.
+"Productor: lo suyo" quiere decir que solo puede usarlo con su propio `id_productor` o con sus parcelas.
+
+| Método | Ruta | Lambda | Base | Quién |
+|---|---|---|---|---|
+| POST | `/auth/login` | `auth/iniciarSesion` | RDS | Cualquiera (sin token) |
+| PUT | `/auth/contrasena` | `auth/cambiarContrasena` | RDS | Cualquier sesión, también con contraseña temporal |
+| POST | `/lecturas` | `lecturas/crearLectura` | DynamoDB | Sensores (`x-api-key`) y usuarios (lectura manual) |
+| GET | `/sensores/{id}/lecturas?horas=24` | `lecturas/obtenerLecturas` | DynamoDB | Administrador y productor |
+| PUT | `/sensores/{id}/lecturas/{fechaHora}` | `lecturas/actualizarLectura` | DynamoDB | Administrador; productor: sus lecturas manuales |
+| DELETE | `/sensores/{id}/lecturas/{fechaHora}` | `lecturas/eliminarLectura` | DynamoDB | Administrador; productor: sus lecturas manuales |
+| GET | `/productores` | `catalogo/obtenerProductores` | RDS | Administrador |
+| GET | `/productores/{id}` | `catalogo/obtenerProductores` | RDS | Administrador; productor: lo suyo |
+| POST | `/productores` (también crea su cuenta) | `catalogo/crearProductor` | RDS | Administrador |
+| PUT | `/productores/{id}` | `catalogo/actualizarProductor` | RDS | Administrador; productor: sus datos, sin `estatus` |
+| DELETE | `/productores/{id}` | `catalogo/eliminarProductor` | RDS | Administrador |
+| GET | `/productores/{id}/parcelas` (Mis parcelas) | `catalogo/obtenerParcelasProductor` | RDS + DynamoDB | Administrador; productor: lo suyo |
+| GET | `/parcelas` | `catalogo/obtenerParcelas` | RDS | Administrador (todas); productor (las suyas) |
+| GET | `/parcelas/{id}` | `catalogo/obtenerParcelas` | RDS | Administrador; productor: lo suyo |
+| GET | `/parcelas/{id}/sensores` (Detalle de parcela) | `catalogo/obtenerSensoresParcela` | RDS + DynamoDB | Administrador; productor: lo suyo |
+| POST | `/parcelas` | `catalogo/crearParcela` | RDS | Administrador; productor: a su nombre |
+| PUT | `/parcelas/{id}` | `catalogo/actualizarParcela` | RDS | Administrador; productor: lo suyo |
+| DELETE | `/parcelas/{id}` | `catalogo/eliminarParcela` | RDS | Administrador; productor: lo suyo |
 
 ## Mis parcelas y Detalle de parcela
 
@@ -109,14 +114,44 @@ Estas dos Lambdas juntan las dos bases: de RDS sacan las parcelas, el ciclo en c
 - La parcela usa el promedio de la última lectura de sus sensores en línea.
 - La parcela queda en `requiere_atencion` si la humedad o la temperatura salen del rango ideal del cultivo, o si tiene sensores sin señal. Si no hay ningún sensor en línea queda en `sin_datos`, y si todo está bien en `optima`.
 - En AWS, el rol de estas dos Lambdas necesita permiso `dynamodb:Query` sobre la tabla de lecturas, además de leer el secreto de RDS.
+- En AWS, todas las Lambdas necesitan leer el secreto de la llave de los tokens (`TOKEN_SECRET_NAME`), y `crearLectura` también el de la llave de sensores (`SENSOR_API_KEY_SECRET_NAME`).
 
-## Inicio de sesión
+## Inicio de sesión y permisos
 
 - `POST /auth/login` con `{"correo", "contrasena"}` regresa `token` y `usuario` (con `rol`, `id_productor` y `debe_cambiar_contrasena`).
 - El frontend guarda el token y lo manda en cada petición: `Authorization: Bearer <token>`. Dura 8 horas.
-- Si `debe_cambiar_contrasena` es `true`, el frontend debe pedir la contraseña nueva con `PUT /auth/contrasena`.
+- Si `debe_cambiar_contrasena` es `true`, ese token solo sirve para `PUT /auth/contrasena`; los demás endpoints responden 403 con "Cambia tu contraseña temporal para continuar.". Al cambiarla, la respuesta trae un `token` nuevo que el frontend debe guardar en lugar del anterior.
 - Las contraseñas se guardan cifradas con scrypt (`common/seguridad.py`). La llave de los tokens va en `TOKEN_SECRET` (local) o en Secrets Manager (`TOKEN_SECRET_NAME`, en AWS).
 - Al dar de alta un productor (`POST /productores`) se crea su cuenta con una contraseña temporal, que se regresa una sola vez en `acceso.contrasena_temporal`.
+
+### Lecturas de sensores y lecturas manuales
+
+- Los sensores (y `scripts/simularSensores.py`) mandan la llave de sensores en el encabezado `x-api-key`. Va en `SENSOR_API_KEY` (local) o en Secrets Manager (`SENSOR_API_KEY_SECRET_NAME`, en AWS). Esas lecturas se guardan con `origen: "sensor"`.
+- Un usuario con sesión también puede registrar lecturas (objetivo 5, lecturas manuales a una hora específica: manda `fecha_hora`). Se guardan con `origen: "manual"` y su `id_usuario`. Un productor solo puede corregir o borrar sus lecturas manuales; el administrador, cualquiera.
+
+### Cómo está armado (para quien agregue una Lambda nueva)
+
+Todas las Lambdas usan el decorador `endpoint` de `common/api.py`, que revisa la sesión y el rol, y convierte los errores en respuestas JSON:
+
+```python
+from common.api import ADMIN, endpoint, exigir, id_de_ruta
+from common.rds import obtener_conexion, transaccion
+
+@endpoint(roles=(ADMIN,))          # sin roles: administrador y productor
+def lambda_handler(evento, contexto, sesion):
+    id_parcela = id_de_ruta(evento, "de la parcela")   # 400 si no es válido
+    sesion.exigir_dueno(id_productor)                   # 403 si no es suyo
+    with transaccion(obtener_conexion, "No se pudo ...", {errors.UniqueViolation: (409, "...")}) as cursor:
+        cursor.execute(...)
+```
+
+- `transaccion` (RDS) y `operacion` (DynamoDB, en `common/dynamo.py`) reemplazan el `try/except` que cada Lambda repetía: traducen los errores conocidos a 404/409 y el resto a 500, y dejan el detalle solo en los logs.
+- Cualquier error inesperado responde 500 en JSON con los encabezados CORS, para que el navegador pueda leerlo.
+
+### Pendiente
+
+- Los tokens no se pueden revocar: si se da de baja a un productor, su token sigue sirviendo hasta que caduque (8 horas como máximo).
+- `GET /sensores/{id}/lecturas` no revisa que el sensor sea del productor, ni `POST /lecturas` que el sensor exista: esas Lambdas solo tienen permiso sobre DynamoDB (mínimo privilegio) y no pueden consultar RDS.
 
 ## Base relacional (RDS)
 

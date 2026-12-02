@@ -12,6 +12,7 @@ from lambdas.catalogo import (
     obtenerParcelas,
 )
 from tests.conexionFalsa import ConexionFalsa
+from tests.sesiones import admin, productor  # noqa: F401
 
 FECHA = datetime(2026, 11, 24, 18, 30, tzinfo=timezone.utc)
 PARCELA = {
@@ -29,12 +30,19 @@ def _usar(monkeypatch, modulo, conexion):
     return conexion
 
 
-def _evento(cuerpo=None, id_ruta=None):
+def _evento_base(cuerpo=None, id_ruta=None):
     evento = {}
     if cuerpo is not None:
         evento["body"] = json.dumps(cuerpo)
     if id_ruta is not None:
         evento["pathParameters"] = {"id": id_ruta}
+    return evento
+
+
+def _evento(*args, sesion=None, **kwargs):
+    """Evento con sesión de administrador, salvo que se indique otra (sesion=productor(...))."""
+    evento = _evento_base(*args, **kwargs)
+    evento["headers"] = admin() if sesion is None else sesion
     return evento
 
 

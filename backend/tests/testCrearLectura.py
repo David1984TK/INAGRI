@@ -6,6 +6,7 @@ import pytest
 from botocore.exceptions import ClientError
 
 from lambdas.lecturas import crearLectura
+from tests.sesiones import admin, productor  # noqa: F401
 
 
 class TablaFalsa:
@@ -21,8 +22,15 @@ class TablaFalsa:
         self.items.append(Item)
 
 
-def _evento(cuerpo):
+def _evento_base(cuerpo):
     return {"body": json.dumps(cuerpo)}
+
+
+def _evento(*args, sesion=None, **kwargs):
+    """Evento con sesión de administrador, salvo que se indique otra (sesion=productor(...))."""
+    evento = _evento_base(*args, **kwargs)
+    evento["headers"] = admin() if sesion is None else sesion
+    return evento
 
 
 def _cuerpo_valido(**cambios):
@@ -47,7 +55,8 @@ def test_guarda_una_lectura_valida(tabla):
     assert item["id_sensor"] == 1
     assert item["humedad"] == Decimal("42.5")
     assert item["temperatura"] == Decimal("27")
-    assert item["origen"] == "sensor"
+    assert item["origen"] == "manual"  # la registró un usuario con sesión
+    assert item["id_usuario"] == 1
     assert isinstance(item["expira_en"], int)
 
 
@@ -118,7 +127,7 @@ def test_rechaza_datos_invalidos(tabla, cambios):
 
 @pytest.mark.parametrize("evento", [{}, {"body": "esto no es json"}, {"body": "[1, 2]"}])
 def test_cuerpo_invalido(tabla, evento):
-    resp = crearLectura.lambda_handler(evento, None)
+    resp = crearLectura.lambda_handler({**evento, "headers": admin()}, None)
     assert resp["statusCode"] == 400
 
 

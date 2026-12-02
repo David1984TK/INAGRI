@@ -8,15 +8,13 @@ Es una de las operaciones mínimas del tema 5. Junta datos de las dos bases:
 Por cada parcela regresa el cultivo y el avance del ciclo, los sensores en línea,
 el promedio de la última lectura y si "Requiere atención" (alertas). Arriba va un
 resumen con el total de parcelas, sensores en línea y parcelas con alerta.
-404 si el productor no existe.
+404 si el productor no existe. El administrador ve cualquier productor; un productor, solo el suyo (403).
 """
-import logging
+from collections import defaultdict
 
-import psycopg2
-from botocore.exceptions import BotoCoreError, ClientError
-
-from common.catalogo import fila_publica, leer_id
-from common.dynamo import obtener_tabla
+from common.api import endpoint, id_de_ruta
+from common.catalogo import fila_publica
+from common.dynamo import obtener_tabla, operacion
 from common.monitoreo import (
     REQUIERE_ATENCION,
     ahora_utc,
@@ -25,11 +23,8 @@ from common.monitoreo import (
     resumen_ciclo,
     ultimas_lecturas,
 )
-from common.rds import obtener_conexion
+from common.rds import obtener_conexion, transaccion
 from common.respuestas import error, respuesta
-
-logger = logging.getLogger()
-logger.setLevel(logging.INFO)
 
 SQL_PRODUCTOR = (
     "SELECT id_productor, nombre, comunidad, estatus FROM productores WHERE id_productor = %s"
@@ -60,41 +55,37 @@ SQL_SENSORES = """
 """
 
 
-def lambda_handler(evento, contexto):
-    id_productor = leer_id(evento)
-    if id_productor is None:
-        return error(400, "El id del productor debe ser un número entero positivo.")
+ERROR_LECTURAS = "No se pudieron consultar las lecturas de los sensores."
 
-    try:
-        conexion = obtener_conexion()
-        with conexion, conexion.cursor() as cursor:
-            cursor.execute(SQL_PRODUCTOR, [id_productor])
-            productor = cursor.fetchone()
-            parcelas, sensores = [], []
-            if productor is not None:
-                cursor.execute(SQL_PARCELAS, [id_productor])
-                parcelas = cursor.fetchall()
-                cursor.execute(SQL_SENSORES, [id_productor])
-                sensores = cursor.fetchall()
-    except psycopg2.Error:
-        logger.exception("Error de RDS al consultar las parcelas del productor")
-        return error(500, "No se pudieron consultar las parcelas.")
 
-    if productor is None:
-        return error(404, "No existe un productor con ese id.")
+@endpoint()
+def lambda_handler(evento, contexto, sesion):
+    id_productor = id_de_ruta(evento, "del productor")
+    sesion.exigir_dueno(id_productor)
 
-    try:
+    with transaccion(obtener_conexion, "No se pudieron consultar las parcelas.") as cursor:
+        cursor.execute(SQL_PRODUCTOR, [id_productor])
+        productor = cursor.fetchone()
+        if productor is None:
+            return error(404, "No existe un productor con ese id.")
+        cursor.execute(SQL_PARCELAS, [id_productor])
+        parcelas = cursor.fetchall()
+        cursor.execute(SQL_SENSORES, [id_productor])
+        sensores = cursor.fetchall()
+
+    with operacion(ERROR_LECTURAS):
         lecturas = ultimas_lecturas(obtener_tabla(), [s["id_sensor"] for s in sensores])
-    except (ClientError, BotoCoreError):
-        logger.exception("Error de DynamoDB al consultar las últimas lecturas")
-        return error(500, "No se pudieron consultar las lecturas de los sensores.")
+
+    # Se agrupan los sensores por parcela una sola vez (antes se recorría la lista por cada parcela).
+    sensores_por_parcela = defaultdict(list)
+    for sensor in sensores:
+        sensores_por_parcela[sensor["id_parcela"]].append(sensor)
 
     ahora = ahora_utc()
     lista = []
     for fila in parcelas:
         rango = rango_ideal(fila)
-        sensores_parcela = [s for s in sensores if s["id_parcela"] == fila["id_parcela"]]
-        estado, _ = estado_parcela(sensores_parcela, lecturas, ahora, rango)
+        estado, _ = estado_parcela(sensores_por_parcela[fila["id_parcela"]], lecturas, ahora, rango)
         lista.append(
             {
                 "id_parcela": fila["id_parcela"],

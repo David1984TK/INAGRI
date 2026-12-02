@@ -90,17 +90,32 @@ def _b64url_decodificar(texto):
     return base64.urlsafe_b64decode(texto + "=" * (-len(texto) % 4))
 
 
+_secretos = {}
+
+
+def leer_secreto(variable_nombre_secreto, variable_local):
+    """Lee un secreto de Secrets Manager (AWS) o de una variable del .env (local).
+
+    variable_nombre_secreto: variable de entorno con el NOMBRE del secreto en Secrets Manager.
+    variable_local: variable de entorno con el valor, solo para desarrollo local.
+    Lo leído de Secrets Manager se guarda en memoria para no consultarlo en cada petición.
+    Regresa "" si no hay nada configurado.
+    """
+    nombre_secreto = os.environ.get(variable_nombre_secreto)
+    if not nombre_secreto:
+        return os.environ.get(variable_local, "")
+    if nombre_secreto not in _secretos:
+        import boto3
+
+        cliente = boto3.client("secretsmanager", region_name=os.environ.get("AWS_REGION"))
+        _secretos[nombre_secreto] = cliente.get_secret_value(SecretId=nombre_secreto)["SecretString"]
+    return _secretos[nombre_secreto]
+
+
 def _llave():
     global _llave_token
     if _llave_token is None:
-        nombre_secreto = os.environ.get("TOKEN_SECRET_NAME")
-        if nombre_secreto:
-            import boto3
-
-            cliente = boto3.client("secretsmanager", region_name=os.environ.get("AWS_REGION"))
-            valor = cliente.get_secret_value(SecretId=nombre_secreto)["SecretString"]
-        else:
-            valor = os.environ.get("TOKEN_SECRET", "")
+        valor = leer_secreto("TOKEN_SECRET_NAME", "TOKEN_SECRET")
         if len(valor) < 32:
             raise RuntimeError("La llave de los tokens debe tener al menos 32 caracteres.")
         _llave_token = valor.encode("utf-8")
@@ -137,6 +152,18 @@ def verificar_token(token, ahora=None):
     if not isinstance(datos, dict) or datos.get("exp", 0) <= ahora:
         return None
     return datos
+
+
+def token_de_usuario(usuario, debe_cambiar):
+    """Token de sesión de una fila de usuarios. cambiar=True limita la sesión a cambiar la contraseña."""
+    return crear_token(
+        {
+            "sub": str(usuario["id_usuario"]),
+            "rol": usuario["rol"],
+            "id_productor": usuario["id_productor"],
+            "cambiar": bool(debe_cambiar),
+        }
+    )
 
 
 def leer_token(evento):

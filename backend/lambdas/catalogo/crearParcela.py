@@ -1,49 +1,32 @@
 """POST /parcelas: registra una parcela de un productor.
 
 Cuerpo: id_productor, nombre y superficie_ha (obligatorios), ubicacion (opcional).
+- El administrador la puede registrar para cualquier productor.
+- Un productor solo para él mismo; si no manda id_productor se usa el suyo.
 Si el productor no existe responde 404.
 """
-import logging
-
-import psycopg2
 from psycopg2 import errors
 
-from common.catalogo import fila_publica, validar_parcela
-from common.rds import obtener_conexion
-from common.respuestas import error, respuesta
+from common.api import endpoint, exigir
+from common.catalogo import COLUMNAS_PARCELA, fila_publica, sql_insertar, validar_parcela
+from common.rds import obtener_conexion, transaccion
+from common.respuestas import respuesta
 from common.validaciones import leer_cuerpo
 
-logger = logging.getLogger()
-logger.setLevel(logging.INFO)
-
-COLUMNAS = "id_parcela, id_productor, nombre, ubicacion, superficie_ha, fecha_alta"
+ERRORES = {errors.ForeignKeyViolation: (404, "No existe un productor con ese id_productor.")}
 
 
-def lambda_handler(evento, contexto):
-    try:
-        datos = leer_cuerpo(evento)
-    except ValueError as e:
-        return error(400, str(e))
+@endpoint()
+def lambda_handler(evento, contexto, sesion):
+    datos = leer_cuerpo(evento)
+    if not sesion.es_admin and datos.get("id_productor") is None:
+        datos["id_productor"] = sesion.id_productor
+    valores = exigir(validar_parcela(datos))
+    sesion.exigir_dueno(valores["id_productor"])
 
-    valores, problema = validar_parcela(datos)
-    if problema:
-        return error(400, problema)
-
-    columnas = list(valores)
-    sql = (
-        f"INSERT INTO parcelas ({', '.join(columnas)}) "
-        f"VALUES ({', '.join(['%s'] * len(columnas))}) RETURNING {COLUMNAS}"
-    )
-
-    try:
-        conexion = obtener_conexion()
-        with conexion, conexion.cursor() as cursor:
-            cursor.execute(sql, [valores[c] for c in columnas])
-            fila = cursor.fetchone()
-    except errors.ForeignKeyViolation:
-        return error(404, "No existe un productor con ese id_productor.")
-    except psycopg2.Error:
-        logger.exception("Error de RDS al registrar la parcela")
-        return error(500, "No se pudo registrar la parcela.")
+    sql, parametros = sql_insertar("parcelas", valores, COLUMNAS_PARCELA)
+    with transaccion(obtener_conexion, "No se pudo registrar la parcela.", ERRORES) as cursor:
+        cursor.execute(sql, parametros)
+        fila = cursor.fetchone()
 
     return respuesta(201, {"mensaje": "Parcela registrada", "parcela": fila_publica(fila)})

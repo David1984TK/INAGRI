@@ -2,25 +2,25 @@
 
 Tabla: llave de partición id_sensor (número), llave de ordenamiento fecha_hora
 (texto ISO 8601 en UTC). expira_en es el atributo de TTL (segundos epoch).
+
+Quién puede registrar:
+- Un sensor, con la llave de sensores en el encabezado x-api-key. Se guarda con origen "sensor".
+- Un usuario con sesión (lectura manual, objetivo 5). Se guarda con origen "manual" y su
+  id_usuario, para que después solo él (o el administrador) la pueda corregir o borrar.
 """
-import logging
 import os
 from datetime import datetime, timedelta, timezone
 
-from botocore.exceptions import ClientError
-
-from common.dynamo import obtener_tabla
+from common.api import SENSOR, endpoint, exigir
+from common.dynamo import obtener_tabla, operacion
 from common.fechas import formatear_fecha, parsear_fecha
-from common.respuestas import error, respuesta
+from common.respuestas import respuesta
 from common.validaciones import (
     entero_positivo,
     leer_cuerpo,
     validar_humedad,
     validar_temperatura,
 )
-
-logger = logging.getLogger()
-logger.setLevel(logging.INFO)
 
 DIAS_RETENCION = int(os.environ.get("DIAS_RETENCION_LECTURAS", "90"))
 ORIGENES = ("sensor", "manual")
@@ -84,25 +84,19 @@ def validar(datos, ahora=None):
     return item, None
 
 
-def lambda_handler(evento, contexto):
-    try:
-        datos = leer_cuerpo(evento)
-    except ValueError as e:
-        return error(400, str(e))
+@endpoint(acepta_sensor=True)
+def lambda_handler(evento, contexto, sesion):
+    item = exigir(validar(leer_cuerpo(evento)))
+    if sesion.rol == SENSOR:
+        item["origen"] = "sensor"
+    else:
+        item["origen"] = "manual"
+        item["id_usuario"] = sesion.id_usuario
 
-    item, problema = validar(datos)
-    if problema:
-        return error(400, problema)
-
-    try:
-        obtener_tabla().put_item(
-            Item=item,
-            ConditionExpression="attribute_not_exists(id_sensor)",
-        )
-    except ClientError as e:
-        if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
-            return error(409, "Ya existe una lectura de ese sensor con esa fecha y hora.")
-        logger.exception("Error de DynamoDB al guardar la lectura")
-        return error(500, "No se pudo guardar la lectura.")
+    with operacion(
+        "No se pudo guardar la lectura.",
+        si_no_cumple=(409, "Ya existe una lectura de ese sensor con esa fecha y hora."),
+    ):
+        obtener_tabla().put_item(Item=item, ConditionExpression="attribute_not_exists(id_sensor)")
 
     return respuesta(201, {"mensaje": "Lectura registrada", "lectura": item})

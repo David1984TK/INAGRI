@@ -2,23 +2,19 @@
 
 Solo se pueden modificar esos dos campos. Si la lectura no existe responde 404
 (la condición evita que un update cree una lectura nueva por accidente).
+El administrador puede corregir cualquiera; un productor, solo las lecturas manuales
+que registró él (si no es suya también responde 404).
 """
-import logging
-
-from botocore.exceptions import ClientError
-
-from common.dynamo import obtener_tabla
-from common.lecturas import lectura_publica
-from common.respuestas import error, respuesta
+from common.api import SolicitudInvalida, endpoint, exigir
+from common.dynamo import obtener_tabla, operacion
+from common.lecturas import NO_EXISTE, condicion_de_dueno, lectura_publica
+from common.respuestas import respuesta
 from common.validaciones import (
     leer_cuerpo,
     leer_llave_lectura,
     validar_humedad,
     validar_temperatura,
 )
-
-logger = logging.getLogger()
-logger.setLevel(logging.INFO)
 
 VALIDADORES = {"humedad": validar_humedad, "temperatura": validar_temperatura}
 
@@ -42,33 +38,25 @@ def validar(datos):
     return cambios, None
 
 
-def lambda_handler(evento, contexto):
+@endpoint()
+def lambda_handler(evento, contexto, sesion):
     id_sensor, fecha_hora, problema = leer_llave_lectura(evento)
     if problema:
-        return error(400, problema)
+        raise SolicitudInvalida(problema)
+    cambios = exigir(validar(leer_cuerpo(evento)))
+    condicion, valores_condicion = condicion_de_dueno(sesion)
 
-    try:
-        datos = leer_cuerpo(evento)
-    except ValueError as e:
-        return error(400, str(e))
-
-    cambios, problema = validar(datos)
-    if problema:
-        return error(400, problema)
-
-    try:
+    with operacion("No se pudo actualizar la lectura.", si_no_cumple=(404, NO_EXISTE)):
         resultado = obtener_tabla().update_item(
             Key={"id_sensor": id_sensor, "fecha_hora": fecha_hora},
             UpdateExpression="SET " + ", ".join(f"{campo} = :{campo}" for campo in cambios),
-            ExpressionAttributeValues={f":{campo}": valor for campo, valor in cambios.items()},
-            ConditionExpression="attribute_exists(id_sensor)",
+            ExpressionAttributeValues={
+                **{f":{campo}": valor for campo, valor in cambios.items()},
+                **valores_condicion,
+            },
+            ConditionExpression=condicion,
             ReturnValues="ALL_NEW",
         )
-    except ClientError as e:
-        if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
-            return error(404, "No existe una lectura de ese sensor con esa fecha y hora.")
-        logger.exception("Error de DynamoDB al actualizar la lectura")
-        return error(500, "No se pudo actualizar la lectura.")
 
     return respuesta(
         200,

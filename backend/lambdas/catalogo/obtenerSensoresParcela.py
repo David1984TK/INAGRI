@@ -8,21 +8,13 @@ Cada sensor regresa su estado ("en_linea", "sin_senal" o "inactivo"), su última
 y sus alertas. Un sensor está "sin señal" si no ha mandado lecturas en 15 minutos
 (MINUTOS_SIN_SENAL). Para ver la gráfica de un sensor, el frontend usa
 GET /sensores/{id}/lecturas?horas=24.
-404 si la parcela no existe.
+404 si la parcela no existe. Un productor solo ve sus parcelas (403 si es de otro).
 """
-import logging
-
-import psycopg2
-from botocore.exceptions import BotoCoreError, ClientError
-
-from common.catalogo import leer_id
-from common.dynamo import obtener_tabla
+from common.api import endpoint, id_de_ruta
+from common.dynamo import obtener_tabla, operacion
 from common.monitoreo import ahora_utc, estado_parcela, rango_ideal, resumen_ciclo, ultimas_lecturas
-from common.rds import obtener_conexion
+from common.rds import obtener_conexion, transaccion
 from common.respuestas import error, respuesta
-
-logger = logging.getLogger()
-logger.setLevel(logging.INFO)
 
 SQL_PARCELA = """
     SELECT pa.id_parcela, pa.id_productor, pr.nombre AS productor, pa.nombre, pa.ubicacion,
@@ -49,32 +41,21 @@ SQL_SENSORES = """
 """
 
 
-def lambda_handler(evento, contexto):
-    id_parcela = leer_id(evento)
-    if id_parcela is None:
-        return error(400, "El id de la parcela debe ser un número entero positivo.")
+@endpoint()
+def lambda_handler(evento, contexto, sesion):
+    id_parcela = id_de_ruta(evento, "de la parcela")
 
-    try:
-        conexion = obtener_conexion()
-        with conexion, conexion.cursor() as cursor:
-            cursor.execute(SQL_PARCELA, [id_parcela])
-            parcela = cursor.fetchone()
-            sensores = []
-            if parcela is not None:
-                cursor.execute(SQL_SENSORES, [id_parcela])
-                sensores = cursor.fetchall()
-    except psycopg2.Error:
-        logger.exception("Error de RDS al consultar la parcela")
-        return error(500, "No se pudo consultar la parcela.")
+    with transaccion(obtener_conexion, "No se pudo consultar la parcela.") as cursor:
+        cursor.execute(SQL_PARCELA, [id_parcela])
+        parcela = cursor.fetchone()
+        if parcela is None:
+            return error(404, "No existe una parcela con ese id.")
+        sesion.exigir_dueno(parcela["id_productor"])
+        cursor.execute(SQL_SENSORES, [id_parcela])
+        sensores = cursor.fetchall()
 
-    if parcela is None:
-        return error(404, "No existe una parcela con ese id.")
-
-    try:
+    with operacion("No se pudieron consultar las lecturas de los sensores."):
         lecturas = ultimas_lecturas(obtener_tabla(), [s["id_sensor"] for s in sensores])
-    except (ClientError, BotoCoreError):
-        logger.exception("Error de DynamoDB al consultar las últimas lecturas")
-        return error(500, "No se pudieron consultar las lecturas de los sensores.")
 
     rango = rango_ideal(parcela)
     estado, detalles = estado_parcela(sensores, lecturas, ahora_utc(), rango)

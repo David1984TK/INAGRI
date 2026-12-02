@@ -141,3 +141,29 @@ def validar_productor(datos, parcial=False):
 
 def validar_parcela(datos, parcial=False):
     return validar_campos(datos, CAMPOS_PARCELA, OBLIGATORIOS_PARCELA, parcial)
+
+
+# ---------- SQL dinámico (los nombres de columna vienen de CAMPOS_*, nunca del usuario) ----------
+
+COLUMNAS_PRODUCTOR = "id_productor, nombre, telefono, correo, comunidad, estatus, fecha_alta"
+COLUMNAS_PARCELA = "id_parcela, id_productor, nombre, ubicacion, superficie_ha, fecha_alta"
+
+
+def sql_insertar(tabla, valores, retorno):
+    """Regresa (sql, parametros) de un INSERT ... RETURNING con las columnas de valores."""
+    columnas = list(valores)
+    sql = (
+        f"INSERT INTO {tabla} ({', '.join(columnas)}) "
+        f"VALUES ({', '.join(['%s'] * len(columnas))}) RETURNING {retorno}"
+    )
+    return sql, [valores[c] for c in columnas]
+
+
+def sql_actualizar(tabla, cambios, condiciones, retorno=None):
+    """Regresa (sql, parametros) de un UPDATE ... WHERE c1 = %s AND c2 = %s [RETURNING ...]."""
+    asignaciones = ", ".join(f"{c} = %s" for c in cambios)
+    filtro = " AND ".join(f"{c} = %s" for c in condiciones)
+    sql = f"UPDATE {tabla} SET {asignaciones} WHERE {filtro}"
+    if retorno:
+        sql += f" RETURNING {retorno}"
+    return sql, list(cambios.values()) + list(condiciones.values())

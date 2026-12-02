@@ -6,19 +6,15 @@ El frontend manda el token en cada petición: Authorization: Bearer <token>.
 
 Por seguridad, si el correo no existe o la contraseña está mal se responde lo mismo (401).
 Un productor dado de baja (estatus inactivo) no puede entrar (403).
+Si debe_cambiar_contrasena es true, el token solo sirve para PUT /auth/contrasena;
+cualquier otro endpoint responde 403 hasta que cambie la contraseña temporal.
 """
-import logging
-
-import psycopg2
-
+from common.api import endpoint
 from common.catalogo import validar_correo
-from common.rds import obtener_conexion
+from common.rds import obtener_conexion, transaccion
 from common.respuestas import error, respuesta
-from common.seguridad import HASH_RELLENO, crear_token, verificar_contrasena
+from common.seguridad import HASH_RELLENO, token_de_usuario, verificar_contrasena
 from common.validaciones import leer_cuerpo
-
-logger = logging.getLogger()
-logger.setLevel(logging.INFO)
 
 SQL_USUARIO = """
     SELECT u.id_usuario, u.nombre, u.correo, u.hash_contrasena, u.rol, u.id_productor,
@@ -30,48 +26,34 @@ SQL_USUARIO = """
 SQL_ACCESO = "UPDATE usuarios SET ultimo_acceso = now() WHERE id_usuario = %s"
 
 CREDENCIALES_INCORRECTAS = "Correo o contraseña incorrectos."
+DATOS_INCOMPLETOS = "Escribe tu correo y tu contraseña."
 
 
-def lambda_handler(evento, contexto):
-    try:
-        datos = leer_cuerpo(evento)
-    except ValueError as e:
-        return error(400, str(e))
-
+@endpoint(publico=True)
+def lambda_handler(evento, contexto, sesion):
+    datos = leer_cuerpo(evento)
     correo, problema = validar_correo(datos.get("correo"))
     contrasena = datos.get("contrasena")
     if problema or not isinstance(contrasena, str) or not 0 < len(contrasena) <= 72:
-        return error(400, "Escribe tu correo y tu contraseña.")
+        return error(400, DATOS_INCOMPLETOS)
 
-    try:
-        conexion = obtener_conexion()
-        with conexion, conexion.cursor() as cursor:
-            cursor.execute(SQL_USUARIO, [correo])
-            usuario = cursor.fetchone()
+    with transaccion(obtener_conexion, "No se pudo iniciar sesión.") as cursor:
+        cursor.execute(SQL_USUARIO, [correo])
+        usuario = cursor.fetchone()
 
-            hash_guardado = usuario["hash_contrasena"] if usuario else HASH_RELLENO
-            correcta = verificar_contrasena(contrasena, hash_guardado)
-            if usuario is None or not correcta:
-                return error(401, CREDENCIALES_INCORRECTAS)
-            if usuario["rol"] == "productor" and usuario["estatus_productor"] != "activo":
-                return error(403, "Tu cuenta está dada de baja. Comunícate con el administrador.")
+        # Si el correo no existe se verifica contra un hash de relleno para tardar lo mismo.
+        correcta = verificar_contrasena(contrasena, usuario["hash_contrasena"] if usuario else HASH_RELLENO)
+        if usuario is None or not correcta:
+            return error(401, CREDENCIALES_INCORRECTAS)
+        if usuario["rol"] == "productor" and usuario["estatus_productor"] != "activo":
+            return error(403, "Tu cuenta está dada de baja. Comunícate con el administrador.")
 
-            cursor.execute(SQL_ACCESO, [usuario["id_usuario"]])
-    except psycopg2.Error:
-        logger.exception("Error de RDS al iniciar sesión")
-        return error(500, "No se pudo iniciar sesión.")
+        cursor.execute(SQL_ACCESO, [usuario["id_usuario"]])
 
-    token = crear_token(
-        {
-            "sub": str(usuario["id_usuario"]),
-            "rol": usuario["rol"],
-            "id_productor": usuario["id_productor"],
-        }
-    )
     return respuesta(
         200,
         {
-            "token": token,
+            "token": token_de_usuario(usuario, usuario["debe_cambiar_contrasena"]),
             "usuario": {
                 "id_usuario": usuario["id_usuario"],
                 "nombre": usuario["nombre"],

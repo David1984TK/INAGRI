@@ -4,6 +4,7 @@ import pytest
 from botocore.exceptions import ClientError
 
 from lambdas.lecturas import eliminarLectura
+from tests.sesiones import admin, productor  # noqa: F401
 
 FECHA = "2026-11-24T18:30:00Z"
 
@@ -22,8 +23,15 @@ class TablaFalsa:
         return {}
 
 
-def _evento(id_sensor="1", fecha=FECHA):
+def _evento_base(id_sensor="1", fecha=FECHA):
     return {"pathParameters": {"id": id_sensor, "fechaHora": fecha}}
+
+
+def _evento(*args, sesion=None, **kwargs):
+    """Evento con sesión de administrador, salvo que se indique otra (sesion=productor(...))."""
+    evento = _evento_base(*args, **kwargs)
+    evento["headers"] = admin() if sesion is None else sesion
+    return evento
 
 
 @pytest.fixture
@@ -61,7 +69,7 @@ def test_rechaza_una_fecha_invalida(tabla, fecha):
 
 
 def test_sin_ruta(tabla):
-    assert eliminarLectura.lambda_handler({}, None)["statusCode"] == 400
+    assert eliminarLectura.lambda_handler({"headers": admin()}, None)["statusCode"] == 400
 
 
 def test_lectura_inexistente_regresa_404(monkeypatch):

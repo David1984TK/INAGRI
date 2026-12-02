@@ -1,65 +1,40 @@
 """PUT /productores/{id}: modifica los datos de un productor.
 
-Se puede mandar cualquiera de estos campos: nombre, correo, telefono, comunidad, estatus.
-Para dar de baja sin borrar, mandar {"estatus": "inactivo"}: ya no podrá iniciar sesión.
+- El administrador puede cambiar cualquier campo: nombre, correo, telefono, comunidad, estatus.
+  Para dar de baja sin borrar, mandar {"estatus": "inactivo"}: ya no podrá iniciar sesión.
+- Un productor solo puede cambiar SUS datos personales, y no su estatus.
 Si cambia el nombre o el correo, también se actualiza su cuenta de acceso (usuarios).
 """
-import logging
-
-import psycopg2
 from psycopg2 import errors
 
-from common.catalogo import fila_publica, leer_id, validar_productor
-from common.rds import obtener_conexion
+from common.api import ErrorHttp, SIN_PERMISO, endpoint, exigir, id_de_ruta
+from common.catalogo import COLUMNAS_PRODUCTOR, fila_publica, sql_actualizar, validar_productor
+from common.rds import obtener_conexion, transaccion
 from common.respuestas import error, respuesta
 from common.validaciones import leer_cuerpo
 
-logger = logging.getLogger()
-logger.setLevel(logging.INFO)
-
-COLUMNAS = "id_productor, nombre, telefono, correo, comunidad, estatus, fecha_alta"
 CAMPOS_DE_LA_CUENTA = ("nombre", "correo")
+ERRORES = {errors.UniqueViolation: (409, "Ya existe una cuenta con ese correo.")}
 
 
-def lambda_handler(evento, contexto):
-    id_productor = leer_id(evento)
-    if id_productor is None:
-        return error(400, "El id del productor debe ser un número entero positivo.")
+@endpoint()
+def lambda_handler(evento, contexto, sesion):
+    id_productor = id_de_ruta(evento, "del productor")
+    sesion.exigir_dueno(id_productor)
+    cambios = exigir(validar_productor(leer_cuerpo(evento), parcial=True))
+    if "estatus" in cambios and not sesion.es_admin:
+        raise ErrorHttp(403, SIN_PERMISO)
 
-    try:
-        datos = leer_cuerpo(evento)
-    except ValueError as e:
-        return error(400, str(e))
-
-    cambios, problema = validar_productor(datos, parcial=True)
-    if problema:
-        return error(400, problema)
-
-    columnas = list(cambios)
-    sql = (
-        "UPDATE productores SET "
-        + ", ".join(f"{c} = %s" for c in columnas)
-        + f" WHERE id_productor = %s RETURNING {COLUMNAS}"
+    sql, parametros = sql_actualizar(
+        "productores", cambios, {"id_productor": id_productor}, COLUMNAS_PRODUCTOR
     )
-    columnas_cuenta = [c for c in columnas if c in CAMPOS_DE_LA_CUENTA]
+    cambios_cuenta = {c: v for c, v in cambios.items() if c in CAMPOS_DE_LA_CUENTA}
 
-    try:
-        conexion = obtener_conexion()
-        with conexion, conexion.cursor() as cursor:
-            cursor.execute(sql, [cambios[c] for c in columnas] + [id_productor])
-            fila = cursor.fetchone()
-            if fila is not None and columnas_cuenta:
-                cursor.execute(
-                    "UPDATE usuarios SET "
-                    + ", ".join(f"{c} = %s" for c in columnas_cuenta)
-                    + " WHERE id_productor = %s",
-                    [cambios[c] for c in columnas_cuenta] + [id_productor],
-                )
-    except errors.UniqueViolation:
-        return error(409, "Ya existe una cuenta con ese correo.")
-    except psycopg2.Error:
-        logger.exception("Error de RDS al actualizar el productor")
-        return error(500, "No se pudo actualizar el productor.")
+    with transaccion(obtener_conexion, "No se pudo actualizar el productor.", ERRORES) as cursor:
+        cursor.execute(sql, parametros)
+        fila = cursor.fetchone()
+        if fila is not None and cambios_cuenta:
+            cursor.execute(*sql_actualizar("usuarios", cambios_cuenta, {"id_productor": id_productor}))
 
     if fila is None:
         return error(404, "No existe un productor con ese id.")

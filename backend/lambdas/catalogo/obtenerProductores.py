@@ -1,18 +1,13 @@
 """GET /productores y GET /productores/{id}: consulta productores en RDS.
 
-- /productores          lista todos. Filtro opcional: ?estatus=activo o ?estatus=inactivo
+- /productores          lista todos (solo el administrador). Filtro opcional: ?estatus=activo o ?estatus=inactivo
 - /productores/{id}     regresa uno, con el total de parcelas. 404 si no existe.
+                        El administrador puede ver cualquiera; un productor, solo el suyo.
 """
-import logging
-
-import psycopg2
-
-from common.catalogo import ESTATUS, fila_publica, leer_id
-from common.rds import obtener_conexion
+from common.api import ErrorHttp, SIN_PERMISO, SolicitudInvalida, endpoint, id_de_ruta
+from common.catalogo import ESTATUS, fila_publica
+from common.rds import obtener_conexion, transaccion
 from common.respuestas import error, respuesta
-
-logger = logging.getLogger()
-logger.setLevel(logging.INFO)
 
 SQL_BASE = """
     SELECT pr.id_productor, pr.nombre, pr.telefono, pr.correo, pr.comunidad, pr.estatus, pr.fecha_alta,
@@ -23,39 +18,33 @@ SQL_BASE = """
 SQL_AGRUPAR = " GROUP BY pr.id_productor ORDER BY pr.id_productor"
 
 
-def lambda_handler(evento, contexto):
-    parametros_ruta = evento.get("pathParameters") or {}
-    filtros = evento.get("queryStringParameters") or {}
+def _consulta(evento, sesion):
+    """Regresa (sql, valores, id_productor o None si es la lista)."""
+    if "id" in (evento.get("pathParameters") or {}):
+        id_productor = id_de_ruta(evento, "del productor")
+        sesion.exigir_dueno(id_productor)
+        return SQL_BASE + " WHERE pr.id_productor = %s" + SQL_AGRUPAR, [id_productor], id_productor
 
-    if "id" in parametros_ruta:
-        id_productor = leer_id(evento)
-        if id_productor is None:
-            return error(400, "El id del productor debe ser un número entero positivo.")
-        sql, valores = SQL_BASE + " WHERE pr.id_productor = %s" + SQL_AGRUPAR, [id_productor]
-    else:
-        id_productor = None
-        estatus = filtros.get("estatus")
-        if estatus is not None and estatus not in ESTATUS:
-            return error(400, "estatus debe ser 'activo' o 'inactivo'.")
-        if estatus:
-            sql, valores = SQL_BASE + " WHERE pr.estatus = %s" + SQL_AGRUPAR, [estatus]
-        else:
-            sql, valores = SQL_BASE + SQL_AGRUPAR, []
+    if not sesion.es_admin:
+        raise ErrorHttp(403, SIN_PERMISO)
+    estatus = (evento.get("queryStringParameters") or {}).get("estatus")
+    if estatus is None:
+        return SQL_BASE + SQL_AGRUPAR, [], None
+    if estatus not in ESTATUS:
+        raise SolicitudInvalida("estatus debe ser 'activo' o 'inactivo'.")
+    return SQL_BASE + " WHERE pr.estatus = %s" + SQL_AGRUPAR, [estatus], None
 
-    try:
-        conexion = obtener_conexion()
-        with conexion, conexion.cursor() as cursor:
-            cursor.execute(sql, valores)
-            filas = cursor.fetchall()
-    except psycopg2.Error:
-        logger.exception("Error de RDS al consultar productores")
-        return error(500, "No se pudieron consultar los productores.")
 
-    productores = [fila_publica(fila) for fila in filas]
+@endpoint()
+def lambda_handler(evento, contexto, sesion):
+    sql, valores, id_productor = _consulta(evento, sesion)
 
-    if id_productor is not None:
-        if not productores:
-            return error(404, "No existe un productor con ese id.")
-        return respuesta(200, {"productor": productores[0]})
+    with transaccion(obtener_conexion, "No se pudieron consultar los productores.") as cursor:
+        cursor.execute(sql, valores)
+        productores = [fila_publica(fila) for fila in cursor.fetchall()]
 
-    return respuesta(200, {"total": len(productores), "productores": productores})
+    if id_productor is None:
+        return respuesta(200, {"total": len(productores), "productores": productores})
+    if not productores:
+        return error(404, "No existe un productor con ese id.")
+    return respuesta(200, {"productor": productores[0]})

@@ -6,31 +6,21 @@ Parámetros opcionales (query string):
                ignora horas. Si no se manda hasta, se usa la hora actual.
 
 Es un solo Query a DynamoDB: llave de partición id_sensor y rango sobre fecha_hora.
+Pide sesión (administrador o productor).
 """
-import logging
 from datetime import datetime, timedelta, timezone
 
 from boto3.dynamodb.conditions import Key
-from botocore.exceptions import ClientError
 
-from common.dynamo import obtener_tabla
+from common.api import SolicitudInvalida, endpoint, id_de_ruta
+from common.dynamo import obtener_tabla, operacion
 from common.fechas import formatear_fecha, parsear_fecha
 from common.lecturas import lectura_publica
-from common.respuestas import error, respuesta
-
-logger = logging.getLogger()
-logger.setLevel(logging.INFO)
+from common.respuestas import respuesta
 
 HORAS_POR_DEFECTO = 24
 HORAS_MAXIMAS = 168
 DIAS_MAXIMOS_RANGO = 31
-
-
-def _leer_id_sensor(evento):
-    valor = str((evento.get("pathParameters") or {}).get("id", ""))
-    if valor.isdigit() and int(valor) > 0:
-        return int(valor)
-    return None
 
 
 def calcular_rango(parametros, ahora):
@@ -79,22 +69,17 @@ def _consultar(tabla, id_sensor, desde, hasta):
         argumentos["ExclusiveStartKey"] = ultima
 
 
-def lambda_handler(evento, contexto):
-    id_sensor = _leer_id_sensor(evento)
-    if id_sensor is None:
-        return error(400, "El id del sensor debe ser un número entero positivo.")
-
+@endpoint()
+def lambda_handler(evento, contexto, sesion):
+    id_sensor = id_de_ruta(evento, "del sensor")
     ahora = datetime.now(timezone.utc)
     desde, hasta, problema = calcular_rango(evento.get("queryStringParameters") or {}, ahora)
     if problema:
-        return error(400, problema)
+        raise SolicitudInvalida(problema)
 
     desde_texto, hasta_texto = formatear_fecha(desde), formatear_fecha(hasta)
-    try:
+    with operacion("No se pudieron consultar las lecturas."):
         items = _consultar(obtener_tabla(), id_sensor, desde_texto, hasta_texto)
-    except ClientError:
-        logger.exception("Error de DynamoDB al consultar las lecturas")
-        return error(500, "No se pudieron consultar las lecturas.")
 
     lecturas = [lectura_publica(item) for item in items]
     return respuesta(

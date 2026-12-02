@@ -5,6 +5,7 @@ import pytest
 from botocore.exceptions import ClientError
 
 from lambdas.lecturas import actualizarLectura
+from tests.sesiones import admin, productor  # noqa: F401
 
 FECHA = "2026-11-24T18:30:00Z"
 
@@ -32,11 +33,18 @@ class TablaFalsa:
         return {"Attributes": atributos}
 
 
-def _evento(cuerpo, id_sensor="1", fecha=FECHA):
+def _evento_base(cuerpo, id_sensor="1", fecha=FECHA):
     return {
         "pathParameters": {"id": id_sensor, "fechaHora": fecha},
         "body": json.dumps(cuerpo),
     }
+
+
+def _evento(*args, sesion=None, **kwargs):
+    """Evento con sesión de administrador, salvo que se indique otra (sesion=productor(...))."""
+    evento = _evento_base(*args, **kwargs)
+    evento["headers"] = admin() if sesion is None else sesion
+    return evento
 
 
 @pytest.fixture
@@ -116,14 +124,16 @@ def test_rechaza_una_fecha_invalida(tabla, fecha):
     assert resp["statusCode"] == 400
 
 
-@pytest.mark.parametrize("evento", [{"pathParameters": {"id": "1", "fechaHora": FECHA}}, {}])
+@pytest.mark.parametrize(
+    "evento", [{"pathParameters": {"id": "1", "fechaHora": FECHA}}, {}]
+)
 def test_sin_cuerpo_o_sin_ruta(tabla, evento):
-    resp = actualizarLectura.lambda_handler(evento, None)
+    resp = actualizarLectura.lambda_handler({**evento, "headers": admin()}, None)
     assert resp["statusCode"] == 400
 
 
 def test_cuerpo_que_no_es_json(tabla):
-    evento = {"pathParameters": {"id": "1", "fechaHora": FECHA}, "body": "no es json"}
+    evento = {"pathParameters": {"id": "1", "fechaHora": FECHA}, "body": "no es json", "headers": admin()}
     assert actualizarLectura.lambda_handler(evento, None)["statusCode"] == 400
 
 

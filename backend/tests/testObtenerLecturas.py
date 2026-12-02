@@ -7,6 +7,7 @@ from botocore.exceptions import ClientError
 
 from common.fechas import parsear_fecha
 from lambdas.lecturas import obtenerLecturas
+from tests.sesiones import admin, productor  # noqa: F401
 
 AHORA = datetime(2026, 11, 24, 21, 0, tzinfo=timezone.utc)
 
@@ -35,8 +36,15 @@ def _condicion(llamada):
     return igual.get_expression()["values"][1], list(entre.get_expression()["values"][1:])
 
 
-def _evento(id_sensor="1", **parametros):
+def _evento_base(id_sensor="1", **parametros):
     return {"pathParameters": {"id": id_sensor}, "queryStringParameters": parametros or None}
+
+
+def _evento(*args, sesion=None, **kwargs):
+    """Evento con sesión de administrador, salvo que se indique otra (sesion=productor(...))."""
+    evento = _evento_base(*args, **kwargs)
+    evento["headers"] = admin() if sesion is None else sesion
+    return evento
 
 
 def _lectura(hora, humedad=40, **extra):
@@ -148,7 +156,7 @@ def test_rechaza_un_id_de_sensor_invalido(monkeypatch, id_sensor):
 
 def test_sin_id_en_la_ruta(monkeypatch):
     _usar(monkeypatch, TablaFalsa())
-    resp = obtenerLecturas.lambda_handler({}, None)
+    resp = obtenerLecturas.lambda_handler({"headers": admin()}, None)
     assert resp["statusCode"] == 400
 
 

@@ -12,6 +12,7 @@ import importlib
 import json
 import re
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
@@ -24,6 +25,11 @@ from dotenv import load_dotenv  # noqa: E402
 load_dotenv(RAIZ / ".env")
 
 from common.respuestas import ENCABEZADOS  # noqa: E402
+
+# Las Lambdas comparten una sola conexión a Postgres (igual que en AWS, donde cada instancia
+# atiende una petición a la vez). El servidor local usa varios hilos, así que se atiende una
+# Lambda a la vez para que dos transacciones no se mezclen en la misma conexión.
+CANDADO_LAMBDAS = threading.Lock()
 
 # (método, ruta como en API Gateway, módulo de la Lambda)
 RUTAS = [
@@ -103,7 +109,8 @@ class Manejador(BaseHTTPRequestHandler):
         )
 
         lambda_handler = importlib.import_module(modulo).lambda_handler
-        resultado = lambda_handler(evento, None)
+        with CANDADO_LAMBDAS:
+            resultado = lambda_handler(evento, None)
         self._responder(resultado["statusCode"], resultado["body"], resultado.get("headers", ENCABEZADOS))
 
     def do_OPTIONS(self):  # respuesta a la "preflight" de CORS del navegador

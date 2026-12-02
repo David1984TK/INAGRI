@@ -12,6 +12,7 @@ from lambdas.catalogo import (
 )
 from common.seguridad import verificar_contrasena
 from tests.conexionFalsa import ConexionFalsa
+from tests.sesiones import admin, productor  # noqa: F401
 
 FECHA = datetime(2026, 11, 24, 18, 30, tzinfo=timezone.utc)
 PRODUCTOR = {
@@ -29,7 +30,7 @@ def _usar(monkeypatch, modulo, conexion):
     return conexion
 
 
-def _evento(cuerpo=None, id_productor=None, consulta=None):
+def _evento_base(cuerpo=None, id_productor=None, consulta=None):
     evento = {}
     if cuerpo is not None:
         evento["body"] = json.dumps(cuerpo)
@@ -37,6 +38,13 @@ def _evento(cuerpo=None, id_productor=None, consulta=None):
         evento["pathParameters"] = {"id": id_productor}
     if consulta is not None:
         evento["queryStringParameters"] = consulta
+    return evento
+
+
+def _evento(*args, sesion=None, **kwargs):
+    """Evento con sesión de administrador, salvo que se indique otra (sesion=productor(...))."""
+    evento = _evento_base(*args, **kwargs)
+    evento["headers"] = admin() if sesion is None else sesion
     return evento
 
 
@@ -99,7 +107,7 @@ def test_rechaza_productores_invalidos(monkeypatch, cuerpo):
 
 def test_sin_cuerpo_regresa_400(monkeypatch):
     _usar(monkeypatch, crearProductor, ConexionFalsa())
-    assert crearProductor.lambda_handler({}, None)["statusCode"] == 400
+    assert crearProductor.lambda_handler({"headers": admin()}, None)["statusCode"] == 400
 
 
 def test_correo_repetido_regresa_409(monkeypatch):

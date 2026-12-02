@@ -1,33 +1,27 @@
 """DELETE /sensores/{id}/lecturas/{fechaHora}: elimina una lectura.
 
-Si la lectura no existe responde 404.
+El administrador puede eliminar cualquiera. Un productor, solo las lecturas manuales
+que registró él. Si la lectura no existe (o no es suya) responde 404.
 """
-import logging
-
-from botocore.exceptions import ClientError
-
-from common.dynamo import obtener_tabla
-from common.respuestas import error, respuesta
+from common.api import SolicitudInvalida, endpoint
+from common.dynamo import obtener_tabla, operacion
+from common.lecturas import NO_EXISTE, condicion_de_dueno
+from common.respuestas import respuesta
 from common.validaciones import leer_llave_lectura
 
-logger = logging.getLogger()
-logger.setLevel(logging.INFO)
 
-
-def lambda_handler(evento, contexto):
+@endpoint()
+def lambda_handler(evento, contexto, sesion):
     id_sensor, fecha_hora, problema = leer_llave_lectura(evento)
     if problema:
-        return error(400, problema)
+        raise SolicitudInvalida(problema)
+    condicion, valores = condicion_de_dueno(sesion)
 
-    try:
+    with operacion("No se pudo eliminar la lectura.", si_no_cumple=(404, NO_EXISTE)):
         obtener_tabla().delete_item(
             Key={"id_sensor": id_sensor, "fecha_hora": fecha_hora},
-            ConditionExpression="attribute_exists(id_sensor)",
+            ConditionExpression=condicion,
+            **({"ExpressionAttributeValues": valores} if valores else {}),
         )
-    except ClientError as e:
-        if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
-            return error(404, "No existe una lectura de ese sensor con esa fecha y hora.")
-        logger.exception("Error de DynamoDB al eliminar la lectura")
-        return error(500, "No se pudo eliminar la lectura.")
 
     return respuesta(200, {"mensaje": "Lectura eliminada"})

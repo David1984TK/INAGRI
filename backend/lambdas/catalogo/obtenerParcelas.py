@@ -1,21 +1,17 @@
 """GET /parcelas y GET /parcelas/{id}: consulta parcelas en RDS.
 
-- /parcelas        lista todas, con el nombre del productor y el total de sensores.
-- /parcelas/{id}   regresa una, con la lista de sus sensores. 404 si no existe.
+- /parcelas        lista las parcelas, con el nombre del productor y el total de sensores.
+                   El administrador ve todas; un productor, solo las suyas.
+- /parcelas/{id}   regresa una, con la lista de sus sensores. 404 si no existe,
+                   403 si es de otro productor.
 
-Para las parcelas de un productor usar GET /productores/{id}/parcelas
+Para la pantalla Mis parcelas usar GET /productores/{id}/parcelas
 (Lambda obtenerParcelasProductor).
 """
-import logging
-
-import psycopg2
-
-from common.catalogo import fila_publica, leer_id
-from common.rds import obtener_conexion
+from common.api import endpoint, id_de_ruta
+from common.catalogo import fila_publica
+from common.rds import obtener_conexion, transaccion
 from common.respuestas import error, respuesta
-
-logger = logging.getLogger()
-logger.setLevel(logging.INFO)
 
 SQL_LISTA = """
     SELECT pa.id_parcela, pa.id_productor, pr.nombre AS productor, pa.nombre, pa.ubicacion,
@@ -33,41 +29,35 @@ SQL_SENSORES = """
     WHERE id_parcela = %s
     ORDER BY id_sensor
 """
+MENSAJE_ERROR = "No se pudieron consultar las parcelas."
 
 
-def lambda_handler(evento, contexto):
-    parametros_ruta = evento.get("pathParameters") or {}
-    id_parcela = None
-    if "id" in parametros_ruta:
-        id_parcela = leer_id(evento)
-        if id_parcela is None:
-            return error(400, "El id de la parcela debe ser un número entero positivo.")
-
-    try:
-        conexion = obtener_conexion()
-        with conexion, conexion.cursor() as cursor:
-            if id_parcela is None:
-                cursor.execute(SQL_LISTA.format(filtro=""), [])
-                filas = cursor.fetchall()
-                sensores = []
-            else:
-                cursor.execute(SQL_LISTA.format(filtro="WHERE pa.id_parcela = %s"), [id_parcela])
-                filas = cursor.fetchall()
-                sensores = []
-                if filas:
-                    cursor.execute(SQL_SENSORES, [id_parcela])
-                    sensores = cursor.fetchall()
-    except psycopg2.Error:
-        logger.exception("Error de RDS al consultar parcelas")
-        return error(500, "No se pudieron consultar las parcelas.")
-
-    parcelas = [fila_publica(fila) for fila in filas]
-
-    if id_parcela is not None:
-        if not parcelas:
+def _una(evento, sesion):
+    id_parcela = id_de_ruta(evento, "de la parcela")
+    with transaccion(obtener_conexion, MENSAJE_ERROR) as cursor:
+        cursor.execute(SQL_LISTA.format(filtro="WHERE pa.id_parcela = %s"), [id_parcela])
+        fila = cursor.fetchone()
+        if fila is None:
             return error(404, "No existe una parcela con ese id.")
-        parcela = parcelas[0]
-        parcela["sensores"] = [fila_publica(s) for s in sensores]
-        return respuesta(200, {"parcela": parcela})
+        sesion.exigir_dueno(fila["id_productor"])
+        cursor.execute(SQL_SENSORES, [id_parcela])
+        sensores = cursor.fetchall()
 
+    parcela = fila_publica(fila)
+    parcela["sensores"] = [fila_publica(s) for s in sensores]
+    return respuesta(200, {"parcela": parcela})
+
+
+def _lista(sesion):
+    filtro, valores = ("", []) if sesion.es_admin else ("WHERE pa.id_productor = %s", [sesion.id_productor])
+    with transaccion(obtener_conexion, MENSAJE_ERROR) as cursor:
+        cursor.execute(SQL_LISTA.format(filtro=filtro), valores)
+        parcelas = [fila_publica(fila) for fila in cursor.fetchall()]
     return respuesta(200, {"total": len(parcelas), "parcelas": parcelas})
+
+
+@endpoint()
+def lambda_handler(evento, contexto, sesion):
+    if "id" in (evento.get("pathParameters") or {}):
+        return _una(evento, sesion)
+    return _lista(sesion)
