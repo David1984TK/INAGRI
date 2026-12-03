@@ -120,6 +120,7 @@ Estas dos Lambdas juntan las dos bases: de RDS sacan las parcelas, el ciclo en c
 
 - `POST /auth/login` con `{"correo", "contrasena"}` regresa `token` y `usuario` (con `rol`, `id_productor` y `debe_cambiar_contrasena`).
 - El frontend guarda el token y lo manda en cada petición: `Authorization: Bearer <token>`. Dura 8 horas.
+- Tras 3 contraseñas incorrectas seguidas la cuenta se bloquea 30 minutos: el login responde **429** con el mensaje de cuántos minutos faltan, aunque la contraseña sea correcta. Un inicio de sesión correcto reinicia el conteo. Si el correo no existe siempre responde 401.
 - Si `debe_cambiar_contrasena` es `true`, ese token solo sirve para `PUT /auth/contrasena`; los demás endpoints responden 403 con "Cambia tu contraseña temporal para continuar.". Al cambiarla, la respuesta trae un `token` nuevo que el frontend debe guardar en lugar del anterior.
 - Las contraseñas se guardan cifradas con scrypt (`common/seguridad.py`). La llave de los tokens va en `TOKEN_SECRET` (local) o en Secrets Manager (`TOKEN_SECRET_NAME`, en AWS).
 - Al dar de alta un productor (`POST /productores`) se crea su cuenta con una contraseña temporal, que se regresa una sola vez en `acceso.contrasena_temporal`.
@@ -158,6 +159,7 @@ def lambda_handler(evento, contexto, sesion):
 - `sql/01_tablas.sql`: productores, parcelas, sensores, cultivos, ciclos_siembra y usuarios, con llaves foráneas.
 - `sql/02_usuario.sql`: usuario `inagri_app`, que solo puede SELECT, INSERT, UPDATE y DELETE. La contraseña se pasa con `-v clave_app='...'`.
 - `sql/03_datos_demo.sql`: 5 productores, 10 parcelas, 10 sensores (los mismos id que usa `cargarLecturas.py`), cultivos con su rango ideal, ciclos y cuentas de acceso.
+- `sql/04_bloqueoLogin.sql`: solo para bases creadas antes del bloqueo de login; agrega las columnas `intentos_fallidos` y `bloqueado_hasta` a `usuarios`. Se puede correr más de una vez. Las bases nuevas ya las traen en `01_tablas.sql`.
 
 Cuentas de demostración (contraseña de todas: `Inagri2026`):
 
