@@ -69,7 +69,46 @@ def test_contrasena_incorrecta(monkeypatch):
     conexion = _usar(monkeypatch, iniciarSesion, ConexionFalsa([_usuario()]))
     resp = iniciarSesion.lambda_handler(_login(contrasena="otra1234"), None)
     assert resp["statusCode"] == 401
+    assert len(conexion.consultas) == 2  # la consulta del usuario y el registro del intento
+
+
+def test_cuenta_bloqueada_no_revisa_la_contrasena(monkeypatch):
+    conexion = _usar(monkeypatch, iniciarSesion, ConexionFalsa([_usuario(bloqueado=True, minutos_bloqueo=12)]))
+    resp = iniciarSesion.lambda_handler(_login(), None)  # incluso con la contraseña correcta
+    assert resp["statusCode"] == 429
+    assert "12 minutos" in json.loads(resp["body"])["error"]
     assert len(conexion.consultas) == 1
+
+
+def test_cuenta_el_intento_fallido(monkeypatch):
+    conexion = _usar(monkeypatch, iniciarSesion, ConexionFalsa([_usuario(intentos_fallidos=1)]))
+    resp = iniciarSesion.lambda_handler(_login(contrasena="otra1234"), None)
+    assert resp["statusCode"] == 401
+    assert conexion.consultas[1][1] == [2, False, 30, 2]
+    assert conexion.confirmada
+
+
+def test_el_tercer_intento_bloquea_30_minutos(monkeypatch):
+    conexion = _usar(monkeypatch, iniciarSesion, ConexionFalsa([_usuario(intentos_fallidos=2)]))
+    resp = iniciarSesion.lambda_handler(_login(contrasena="otra1234"), None)
+    assert resp["statusCode"] == 429
+    assert "30 minutos" in json.loads(resp["body"])["error"]
+    assert conexion.consultas[1][1] == [3, True, 30, 2]
+    assert conexion.confirmada
+
+
+def test_bloqueo_vencido_reinicia_el_conteo(monkeypatch):
+    usuario = _usuario(intentos_fallidos=3, bloqueado_hasta="2026-12-01", bloqueado=False)
+    conexion = _usar(monkeypatch, iniciarSesion, ConexionFalsa([usuario]))
+    resp = iniciarSesion.lambda_handler(_login(contrasena="otra1234"), None)
+    assert resp["statusCode"] == 401
+    assert conexion.consultas[1][1] == [1, False, 30, 2]
+
+
+def test_login_correcto_reinicia_los_intentos(monkeypatch):
+    conexion = _usar(monkeypatch, iniciarSesion, ConexionFalsa([_usuario(intentos_fallidos=2)]))
+    assert iniciarSesion.lambda_handler(_login(), None)["statusCode"] == 200
+    assert "intentos_fallidos = 0" in conexion.consultas[1][0]
 
 
 def test_correo_no_registrado_responde_igual(monkeypatch):
