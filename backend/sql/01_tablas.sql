@@ -79,5 +79,7 @@ CREATE TABLE IF NOT EXISTS usuarios (
     debe_cambiar_contrasena BOOLEAN      NOT NULL DEFAULT FALSE,
     fecha_alta              TIMESTAMPTZ  NOT NULL DEFAULT now(),
     ultimo_acceso           TIMESTAMPTZ,
+    intentos_fallidos       INTEGER      NOT NULL DEFAULT 0,
+    bloqueado_hasta         TIMESTAMPTZ,
     CHECK ((rol = 'productor') = (id_productor IS NOT NULL))
 );
