@@ -34,6 +34,7 @@ CANDADO_LAMBDAS = threading.Lock()
 # (método, ruta como en API Gateway, módulo de la Lambda)
 RUTAS = [
     ("POST", "/auth/login", "lambdas.auth.iniciarSesion"),
+    ("POST", "/auth/registro", "lambdas.auth.registrarCuenta"),
     ("PUT", "/auth/contrasena", "lambdas.auth.cambiarContrasena"),
     ("POST", "/lecturas", "lambdas.lecturas.crearLectura"),
     ("GET", "/sensores/{id}/lecturas", "lambdas.lecturas.obtenerLecturas"),

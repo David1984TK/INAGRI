@@ -166,6 +166,25 @@ def token_de_usuario(usuario, debe_cambiar):
     )
 
 
+def datos_sesion(usuario):
+    """Cuerpo de respuesta al iniciar sesión o crear cuenta: { token, usuario }.
+
+    usuario: fila de usuarios con id_usuario, nombre, correo, rol, id_productor y
+    debe_cambiar_contrasena. Nunca incluye el hash de la contraseña.
+    """
+    return {
+        "token": token_de_usuario(usuario, usuario["debe_cambiar_contrasena"]),
+        "usuario": {
+            "id_usuario": usuario["id_usuario"],
+            "nombre": usuario["nombre"],
+            "correo": usuario["correo"],
+            "rol": usuario["rol"],
+            "id_productor": usuario["id_productor"],
+            "debe_cambiar_contrasena": usuario["debe_cambiar_contrasena"],
+        },
+    }
+
+
 def leer_token(evento):
     """Saca y verifica el token del encabezado Authorization: Bearer <token>."""
     encabezados = {k.lower(): v for k, v in (evento.get("headers") or {}).items()}

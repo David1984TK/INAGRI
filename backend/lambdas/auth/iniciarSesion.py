@@ -16,7 +16,7 @@ from common.api import endpoint
 from common.catalogo import validar_correo
 from common.rds import obtener_conexion, transaccion
 from common.respuestas import error, respuesta
-from common.seguridad import HASH_RELLENO, token_de_usuario, verificar_contrasena
+from common.seguridad import HASH_RELLENO, datos_sesion, verificar_contrasena
 from common.validaciones import leer_cuerpo
 
 SQL_USUARIO = """
@@ -98,17 +98,4 @@ def lambda_handler(evento, contexto, sesion):
 
         cursor.execute(SQL_ACCESO, [usuario["id_usuario"]])
 
-    return respuesta(
-        200,
-        {
-            "token": token_de_usuario(usuario, usuario["debe_cambiar_contrasena"]),
-            "usuario": {
-                "id_usuario": usuario["id_usuario"],
-                "nombre": usuario["nombre"],
-                "correo": usuario["correo"],
-                "rol": usuario["rol"],
-                "id_productor": usuario["id_productor"],
-                "debe_cambiar_contrasena": usuario["debe_cambiar_contrasena"],
-            },
-        },
-    )
+    return respuesta(200, datos_sesion(usuario))

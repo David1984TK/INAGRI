@@ -88,6 +88,7 @@ Todos piden sesión (`Authorization: Bearer <token>`) salvo el login. Sin token 
 | Método | Ruta | Lambda | Base | Quién |
 |---|---|---|---|---|
 | POST | `/auth/login` | `auth/iniciarSesion` | RDS | Cualquiera (sin token) |
+| POST | `/auth/registro` (Crear cuenta) | `auth/registrarCuenta` | RDS | Cualquiera (sin token); solo crea productores |
 | PUT | `/auth/contrasena` | `auth/cambiarContrasena` | RDS | Cualquier sesión, también con contraseña temporal |
 | POST | `/lecturas` | `lecturas/crearLectura` | DynamoDB | Sensores (`x-api-key`) y usuarios (lectura manual) |
 | GET | `/sensores/{id}/lecturas?horas=24` | `lecturas/obtenerLecturas` | DynamoDB | Administrador y productor |
@@ -123,6 +124,7 @@ Estas dos Lambdas juntan las dos bases: de RDS sacan las parcelas, el ciclo en c
 - Tras 3 contraseñas incorrectas seguidas la cuenta se bloquea 30 minutos: el login responde **429** con el mensaje de cuántos minutos faltan, aunque la contraseña sea correcta. Un inicio de sesión correcto reinicia el conteo. Si el correo no existe siempre responde 401.
 - Si `debe_cambiar_contrasena` es `true`, ese token solo sirve para `PUT /auth/contrasena`; los demás endpoints responden 403 con "Cambia tu contraseña temporal para continuar.". Al cambiarla, la respuesta trae un `token` nuevo que el frontend debe guardar en lugar del anterior.
 - Las contraseñas se guardan cifradas con scrypt (`common/seguridad.py`). La llave de los tokens va en `TOKEN_SECRET` (local) o en Secrets Manager (`TOKEN_SECRET_NAME`, en AWS).
+- `POST /auth/registro` (botón "Crear cuenta" del login) con `{"nombre", "correo", "contrasena"}` y, si quiere, `telefono` y `comunidad`. Crea el productor y su cuenta con la contraseña que eligió, y regresa lo mismo que el login (`token` y `usuario`) para que entre de inmediato. Solo crea productores activos; 409 si el correo ya tiene cuenta.
 - Al dar de alta un productor (`POST /productores`) se crea su cuenta con una contraseña temporal, que se regresa una sola vez en `acceso.contrasena_temporal`.
 
 ### Lecturas de sensores y lecturas manuales
