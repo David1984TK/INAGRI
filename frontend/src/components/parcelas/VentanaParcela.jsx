@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useAvisos } from '../../hooks/useAvisos'
+import { mensajeDeError } from '../../services/api'
 import { actualizarParcela, crearParcela, obtenerCultivos } from '../../services/parcelas'
 import { hoyISO, sumarDias } from '../../utils/fechas'
 import { ESTADOS_CICLO } from '../../utils/parcelas'
@@ -28,7 +29,7 @@ export default function VentanaParcela({ parcela, idProductor, nombreProductor, 
     nombre: parcela?.nombre ?? '',
     superficie: parcela ? Number(parcela.superficie_ha).toFixed(1) : '',
     ubicacion: parcela?.ubicacion ?? '',
-    idCultivo: '',
+    idCultivo: parcela?.ciclo?.id_cultivo ? String(parcela.ciclo.id_cultivo) : '',
     siembra: parcela?.ciclo?.fecha_siembra ?? '',
     cosecha: parcela?.ciclo?.fecha_cosecha_estimada ?? '',
     estado: parcela?.ciclo?.estado ?? (editando && parcela.ciclo ? 'en_curso' : 'planeado'),
@@ -39,12 +40,17 @@ export default function VentanaParcela({ parcela, idProductor, nombreProductor, 
 
   useEffect(() => {
     let vigente = true
-    obtenerCultivos().then((lista) => {
-      if (!vigente) return
-      setCultivos(lista)
-      const actual = lista.find((c) => c.nombre === parcela?.ciclo?.cultivo)
-      if (actual) setFormulario((f) => ({ ...f, idCultivo: String(actual.id_cultivo) }))
-    })
+    obtenerCultivos()
+      .then((lista) => {
+        if (!vigente) return
+        setCultivos(lista)
+        const actual = lista.find((c) => c.nombre === parcela?.ciclo?.cultivo)
+        if (actual) setFormulario((f) => ({ ...f, idCultivo: String(actual.id_cultivo) }))
+      })
+      .catch((error) => {
+        console.error(error)
+        if (vigente) setCultivos([])
+      })
     return () => {
       vigente = false
     }
@@ -102,7 +108,7 @@ export default function VentanaParcela({ parcela, idProductor, nombreProductor, 
       mostrar({
         tipo: 'error',
         titulo: editando ? 'No se pudieron guardar los cambios' : 'No se pudo crear la parcela',
-        mensaje: 'Intenta de nuevo en un momento.',
+        mensaje: mensajeDeError(error),
       })
       setGuardando(false)
     }

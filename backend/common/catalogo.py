@@ -167,3 +167,93 @@ def sql_actualizar(tabla, cambios, condiciones, retorno=None):
     if retorno:
         sql += f" RETURNING {retorno}"
     return sql, list(cambios.values()) + list(condiciones.values())
+
+
+# ---------- Ciclo de siembra (se manda junto con la parcela en POST y PUT /parcelas) ----------
+
+ESTADOS_CICLO = ("planeado", "en_curso", "cosechado", "cancelado")
+# El ciclo "actual" de una parcela es el planeado o en curso más reciente.
+ESTADOS_CICLO_ACTUAL = ("planeado", "en_curso")
+
+
+def _fecha(valor):
+    if not isinstance(valor, str):
+        return None
+    try:
+        return date.fromisoformat(valor.strip())
+    except ValueError:
+        return None
+
+
+def validar_ciclo(valor):
+    """Valida {id_cultivo, fecha_siembra, fecha_cosecha_estimada?, estado?}.
+
+    Regresa (ciclo_limpio, None) o (None, mensaje). Las fechas van como AAAA-MM-DD.
+    """
+    if not isinstance(valor, dict):
+        return None, "ciclo debe ser un objeto con id_cultivo y fecha_siembra."
+    no_permitidos = sorted(set(valor) - {"id_cultivo", "fecha_siembra", "fecha_cosecha_estimada", "estado"})
+    if no_permitidos:
+        return None, "Campos no permitidos en ciclo: " + ", ".join(no_permitidos) + "."
+    if not entero_positivo(valor.get("id_cultivo")):
+        return None, "ciclo.id_cultivo debe ser un número entero positivo."
+    siembra = _fecha(valor.get("fecha_siembra"))
+    if siembra is None:
+        return None, "ciclo.fecha_siembra debe tener formato AAAA-MM-DD."
+    cosecha = None
+    if valor.get("fecha_cosecha_estimada") is not None:
+        cosecha = _fecha(valor["fecha_cosecha_estimada"])
+        if cosecha is None:
+            return None, "ciclo.fecha_cosecha_estimada debe tener formato AAAA-MM-DD."
+        if cosecha <= siembra:
+            return None, "La cosecha estimada debe ser después de la siembra."
+    estado = valor.get("estado", "en_curso")
+    if estado not in ESTADOS_CICLO:
+        return None, "ciclo.estado debe ser planeado, en_curso, cosechado o cancelado."
+    return {
+        "id_cultivo": valor["id_cultivo"],
+        "fecha_siembra": siembra,
+        "fecha_cosecha_estimada": cosecha,
+        "estado": estado,
+    }, None
+
+
+def separar_ciclo(datos):
+    """Saca "ciclo" del cuerpo de una parcela. Regresa (datos_sin_ciclo, ciclo_o_None, problema)."""
+    datos = dict(datos)
+    if "ciclo" not in datos or datos["ciclo"] is None:
+        datos.pop("ciclo", None)
+        return datos, None, None
+    ciclo, problema = validar_ciclo(datos.pop("ciclo"))
+    return datos, ciclo, problema
+
+
+SQL_CULTIVO_EXISTE = "SELECT 1 FROM cultivos WHERE id_cultivo = %s"
+SQL_CICLO_ACTUAL = """
+    SELECT id_ciclo FROM ciclos_siembra
+    WHERE id_parcela = %s AND estado IN ('planeado', 'en_curso')
+    ORDER BY fecha_siembra DESC, id_ciclo DESC
+    LIMIT 1
+"""
+COLUMNAS_CICLO = "id_ciclo, id_cultivo, fecha_siembra, fecha_cosecha_estimada, estado"
+
+
+def guardar_ciclo(cursor, id_parcela, ciclo):
+    """Guarda el ciclo actual de la parcela: actualiza el planeado/en curso o crea uno nuevo.
+
+    Se usa dentro de la misma transacción que la parcela. Regresa la fila guardada,
+    o None si el cultivo no existe (la Lambda responde 404).
+    """
+    cursor.execute(SQL_CULTIVO_EXISTE, [ciclo["id_cultivo"]])
+    if cursor.fetchone() is None:
+        return None
+    cursor.execute(SQL_CICLO_ACTUAL, [id_parcela])
+    actual = cursor.fetchone()
+    if actual is None:
+        sql, parametros = sql_insertar("ciclos_siembra", {"id_parcela": id_parcela, **ciclo}, COLUMNAS_CICLO)
+    else:
+        sql, parametros = sql_actualizar(
+            "ciclos_siembra", ciclo, {"id_ciclo": actual["id_ciclo"]}, COLUMNAS_CICLO
+        )
+    cursor.execute(sql, parametros)
+    return cursor.fetchone()

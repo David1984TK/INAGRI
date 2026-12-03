@@ -162,7 +162,7 @@ export default function DetalleParcela() {
             <div>
               <h2 id="titulo-lecturas">Lecturas</h2>
               <p>
-                {sensor ? `Sensor ${nombreSensor(sensor)}` : 'Sin sensor'} · {infoMetrica.descripcion}
+                {sensor ? nombreSensor(sensor) : 'Sin sensor'} · {infoMetrica.descripcion}
               </p>
             </div>
             <div className="detalle-controles">
@@ -254,7 +254,7 @@ export default function DetalleParcela() {
                       onClick={() => setIdSensorElegido(s.id_sensor)}
                     >
                       <span className={`punto ${s.estado === 'en_linea' ? 'punto-verde' : s.estado === 'inactivo' ? 'punto-gris' : 'punto-naranja'}`} />
-                      <strong>{nombreSensor(s)}</strong>
+                      <strong title={nombreSensor(s)}>{nombreSensor(s)}</strong>
                       <span className="sensor-valores">
                         {lectura && s.estado === 'en_linea'
                           ? `${redondear(lectura.humedad)} % · ${redondear(lectura.temperatura)} °C`
@@ -271,7 +271,7 @@ export default function DetalleParcela() {
           )}
 
           <p className="detalle-nota">
-            <i className="bi bi-clock" aria-hidden="true" /> Cada sensor envía 1 lectura por hora
+            <i className="bi bi-clock" aria-hidden="true" /> Cada sensor envía una lectura cada 5 minutos
           </p>
         </section>
       </div>
@@ -280,7 +280,7 @@ export default function DetalleParcela() {
         <header className="panel-encabezado">
           <h2 id="titulo-recientes">Lecturas recientes</h2>
           <div className="detalle-recientes-acciones">
-            {sensor && <span>Sensor {nombreSensor(sensor)} · solo lectura</span>}
+            {sensor && <span>{nombreSensor(sensor)} · solo lectura</span>}
             <Link to="/lecturas" className="enlace">
               Ver todas <i className="bi bi-arrow-right" aria-hidden="true" />
             </Link>

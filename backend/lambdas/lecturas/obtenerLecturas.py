@@ -10,12 +10,11 @@ Pide sesión (administrador o productor).
 """
 from datetime import datetime, timedelta, timezone
 
-from boto3.dynamodb.conditions import Key
-
 from common.api import SolicitudInvalida, endpoint, id_de_ruta
 from common.dynamo import obtener_tabla, operacion
 from common.fechas import formatear_fecha, parsear_fecha
 from common.lecturas import lectura_publica
+from common.monitoreo import consultar_rango
 from common.respuestas import respuesta
 
 HORAS_POR_DEFECTO = 24
@@ -53,22 +52,6 @@ def calcular_rango(parametros, ahora):
     return ahora - timedelta(hours=horas), ahora, None
 
 
-def _consultar(tabla, id_sensor, desde, hasta):
-    argumentos = {
-        "KeyConditionExpression": Key("id_sensor").eq(id_sensor)
-        & Key("fecha_hora").between(desde, hasta),
-        "ScanIndexForward": False,  # más reciente primero
-    }
-    items = []
-    while True:
-        resultado = tabla.query(**argumentos)
-        items.extend(resultado.get("Items", []))
-        ultima = resultado.get("LastEvaluatedKey")
-        if not ultima:
-            return items
-        argumentos["ExclusiveStartKey"] = ultima
-
-
 @endpoint()
 def lambda_handler(evento, contexto, sesion):
     id_sensor = id_de_ruta(evento, "del sensor")
@@ -79,7 +62,7 @@ def lambda_handler(evento, contexto, sesion):
 
     desde_texto, hasta_texto = formatear_fecha(desde), formatear_fecha(hasta)
     with operacion("No se pudieron consultar las lecturas."):
-        items = _consultar(obtener_tabla(), id_sensor, desde_texto, hasta_texto)
+        items = consultar_rango(obtener_tabla(), id_sensor, desde_texto, hasta_texto)
 
     lecturas = [lectura_publica(item) for item in items]
     return respuesta(

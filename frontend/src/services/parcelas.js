@@ -1,68 +1,84 @@
-// Pendiente de conectar con la API (lo hará quien integre el back).
-// Cada función dice qué endpoint le toca y qué forma de datos espera la pantalla.
-// Mientras tanto, las consultas regresan vacío y las escrituras fallan con un aviso.
+// Servicios de Mis parcelas y Detalle de parcela, conectados a la API (backend/README.md).
+// Todas las peticiones llevan el token de la sesión (ver api.js).
 
-const PENDIENTE = 'Pendiente de conectar con el back.'
+import { peticion } from './api'
 
-function pendiente(endpoint) {
-  return Promise.reject(new Error(`${PENDIENTE} (${endpoint})`))
-}
+const SIN_PARCELAS = { productor: null, resumen: null, total: 0, parcelas: [] }
 
 // GET /productores/{idProductor}/parcelas
-// Regresa { productor, resumen, total, parcelas }. Cada parcela trae lo que arma
-// common/monitoreo.py del back: id_parcela, nombre, ubicacion, superficie_ha, ciclo, sensores,
-// ultima_lectura, estado ('optima' | 'requiere_atencion' | 'sin_datos') y alertas.
-// Para las minigráficas, agregar a cada parcela `tendencia: { humedad: [], temperatura: [] }`
-// con las lecturas de 24 h (GET /sensores/{id}/lecturas?horas=24) de sus sensores.
-export async function obtenerMisParcelas() {
-  return { productor: null, resumen: null, total: 0, parcelas: [] }
+// Regresa { productor, resumen, total, parcelas }. Cada parcela trae ciclo, sensores,
+// ultima_lectura, estado ('optima' | 'requiere_atencion' | 'sin_datos'), alertas y
+// tendencia: { humedad: [], temperatura: [] } (promedio por hora de las últimas 24 h).
+// El administrador no tiene id_productor: para él la lista queda vacía.
+export async function obtenerMisParcelas(idProductor) {
+  if (!idProductor) return SIN_PARCELAS
+  return peticion('GET', `/productores/${idProductor}/parcelas`)
 }
 
-// GET /parcelas/{idParcela}/sensores
-// Regresa { parcela, sensores } (pantalla Detalle de parcela). null = sin datos.
-export async function obtenerDetalleParcela() {
-  return null
+// GET /parcelas/{idParcela}/sensores  ->  { parcela, sensores } (pantalla Detalle de parcela).
+export function obtenerDetalleParcela(idParcela) {
+  return peticion('GET', `/parcelas/${idParcela}/sensores`)
 }
 
-// GET /sensores/{idSensor}/lecturas?horas=24
-// Regresa { lecturas: [{ fecha_hora, humedad, temperatura }] }, la más reciente primero.
-export async function obtenerLecturasSensor() {
-  return { lecturas: [] }
+// GET /sensores/{idSensor}/lecturas?horas=24  ->  { lecturas: [{ fecha_hora, humedad, temperatura }] },
+// la más reciente primero.
+export function obtenerLecturasSensor(idSensor, { horas = 24 } = {}) {
+  return peticion('GET', `/sensores/${idSensor}/lecturas?horas=${horas}`)
 }
 
 // Sensores activos del productor, cada uno con { id_sensor, descripcion, estado, id_parcela, parcela }.
-// Se puede armar con GET /parcelas/{id}/sensores de cada parcela.
-export async function obtenerSensoresProductor() {
-  return []
+// Se arma con el detalle de cada una de sus parcelas.
+export async function obtenerSensoresProductor(idProductor) {
+  const { parcelas } = await obtenerMisParcelas(idProductor)
+  const detalles = await Promise.all(parcelas.map((p) => obtenerDetalleParcela(p.id_parcela)))
+  return detalles.flatMap(({ parcela, sensores }) =>
+    sensores
+      .filter((s) => s.estatus === 'activo')
+      .map((s) => ({ ...s, id_parcela: parcela.id_parcela, parcela: parcela.nombre })),
+  )
 }
 
-// Catálogo de cultivos: { id_cultivo, nombre, tipo, duracion_dias }. El back aún no tiene endpoint.
+// GET /cultivos  ->  [{ id_cultivo, nombre, tipo, duracion_dias, ... }]
 export async function obtenerCultivos() {
-  return []
+  const { cultivos } = await peticion('GET', '/cultivos')
+  return cultivos
+}
+
+// Cuerpo de POST y PUT /parcelas. `ciclo` ({ id_cultivo, fecha_siembra, fecha_cosecha_estimada,
+// estado }) se guarda junto con la parcela; null = no tocar el ciclo.
+function cuerpoParcela({ id_productor, nombre, ubicacion, superficie_ha, ciclo }) {
+  return {
+    ...(id_productor ? { id_productor } : {}),
+    nombre,
+    ubicacion,
+    superficie_ha,
+    ...(ciclo ? { ciclo } : {}),
+  }
 }
 
 // POST /parcelas
-// Recibe { id_productor, nombre, ubicacion, superficie_ha, ciclo }. Ojo: el back solo acepta
-// id_productor, nombre, ubicacion y superficie_ha; `ciclo` ({ id_cultivo, fecha_siembra,
-// fecha_cosecha_estimada, estado }) necesita su propio endpoint, que aún no existe.
-export function crearParcela() {
-  return pendiente('POST /parcelas')
+export function crearParcela(datos) {
+  return peticion('POST', '/parcelas', cuerpoParcela(datos))
 }
 
 // PUT /parcelas/{idParcela}  — mismos campos que crearParcela.
-export function actualizarParcela() {
-  return pendiente('PUT /parcelas/{id}')
+export function actualizarParcela(idParcela, datos) {
+  return peticion('PUT', `/parcelas/${idParcela}`, cuerpoParcela(datos))
 }
 
-// DELETE /parcelas/{idParcela}  — el back responde 409 si la parcela tiene sensores o ciclos.
-export function eliminarParcela() {
-  return pendiente('DELETE /parcelas/{id}')
+// DELETE /parcelas/{idParcela}  — borra también sus ciclos; 409 si todavía tiene sensores.
+export function eliminarParcela(idParcela) {
+  return peticion('DELETE', `/parcelas/${idParcela}`)
 }
 
-// POST /lecturas
-// Recibe { id_sensor, id_parcela, humedad, hora_humedad, temperatura, hora_temperatura }
-// (horas en ISO 8601). Ojo: el back guarda una sola fecha_hora por lectura con humedad y
-// temperatura juntas, y espera origen: 'manual'.
-export function registrarLectura() {
-  return pendiente('POST /lecturas')
+// POST /lecturas  (lectura manual; el back la guarda con origen 'manual' y quién la registró)
+// Una lectura guarda humedad y temperatura juntas, a una misma hora (fecha_hora).
+export function registrarLectura({ id_sensor, id_parcela, humedad, temperatura, fecha_hora }) {
+  return peticion('POST', '/lecturas', {
+    id_sensor,
+    humedad,
+    temperatura,
+    fecha_hora,
+    ...(id_parcela ? { id_parcela } : {}),
+  })
 }

@@ -357,7 +357,8 @@
 
 .sensor {
   display: grid;
-  grid-template-columns: auto 56px 1fr auto;
+  /* El nombre usa el espacio libre y se corta con … si no cabe (las descripciones pueden ser largas). */
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 12px;
   width: 100%;
@@ -383,6 +384,13 @@
 .sensor strong {
   font-weight: 800;
   color: var(--texto-titulo);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sensor-valores {
+  white-space: nowrap;
 }
 
 .sensor-estado {

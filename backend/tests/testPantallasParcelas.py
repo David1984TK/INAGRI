@@ -99,8 +99,12 @@ def test_mis_parcelas_junta_rds_y_dynamodb(monkeypatch):
     assert norte["estado"] == "optima" and norte["ultima_lectura"]["temperatura"] == 25.0
     assert llano["estado"] == "sin_datos" and llano["ciclo"] is None and llano["sensores"]["total"] == 0
 
-    # Una consulta a DynamoDB por sensor, solo la más reciente.
-    assert sorted(c["id_sensor"] for c in tabla.consultas) == [1, 2, 4, 7, 8]
+    # Por sensor: una consulta de la lectura más reciente (Limit=1) y una de las últimas 24 h.
+    ultimas = [c for c in tabla.consultas if c["limite"] == 1]
+    rangos = [c for c in tabla.consultas if c["desde"] is not None]
+    assert sorted(c["id_sensor"] for c in ultimas) == [1, 2, 4, 7, 8]
+    assert sorted(c["id_sensor"] for c in rangos) == [1, 2, 4, 7, 8]
+    assert len(tabla.consultas) == 10
     assert conexion.consultas[1][1] == [1] and conexion.consultas[2][1] == [1]
 
 
