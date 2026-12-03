@@ -80,29 +80,40 @@ def test_cuenta_bloqueada_no_revisa_la_contrasena(monkeypatch):
     assert len(conexion.consultas) == 1
 
 
-def test_cuenta_el_intento_fallido(monkeypatch):
-    conexion = _usar(monkeypatch, iniciarSesion, ConexionFalsa([_usuario(intentos_fallidos=1)]))
+def _fallo(bloqueado=False, minutos=0):
+    """Fila que regresa el RETURNING de SQL_FALLO."""
+    return [{"bloqueado": bloqueado, "minutos_bloqueo": minutos}]
+
+
+def test_cuenta_el_intento_fallido_en_un_solo_update(monkeypatch):
+    conexion = _usar(monkeypatch, iniciarSesion, ConexionFalsa([_usuario()], _fallo()))
     resp = iniciarSesion.lambda_handler(_login(contrasena="otra1234"), None)
     assert resp["statusCode"] == 401
-    assert conexion.consultas[1][1] == [2, False, 30, 2]
+    sql, _ = conexion.consultas[1]
+    # El conteo lo hace Postgres sobre el valor guardado, no Python con el que leyó antes.
+    assert "ELSE intentos_fallidos + 1" in sql
+    assert "RETURNING" in sql
     assert conexion.confirmada
 
 
-def test_el_tercer_intento_bloquea_30_minutos(monkeypatch):
-    conexion = _usar(monkeypatch, iniciarSesion, ConexionFalsa([_usuario(intentos_fallidos=2)]))
+def test_manda_el_maximo_los_minutos_y_el_usuario(monkeypatch):
+    conexion = _usar(monkeypatch, iniciarSesion, ConexionFalsa([_usuario()], _fallo()))
+    iniciarSesion.lambda_handler(_login(contrasena="otra1234"), None)
+    assert conexion.consultas[1][1] == {"maximo": 3, "minutos": 30, "id_usuario": 2}
+
+
+def test_el_intento_que_bloquea_responde_429(monkeypatch):
+    _usar(monkeypatch, iniciarSesion, ConexionFalsa([_usuario()], _fallo(bloqueado=True, minutos=30)))
     resp = iniciarSesion.lambda_handler(_login(contrasena="otra1234"), None)
     assert resp["statusCode"] == 429
     assert "30 minutos" in json.loads(resp["body"])["error"]
-    assert conexion.consultas[1][1] == [3, True, 30, 2]
-    assert conexion.confirmada
 
 
-def test_bloqueo_vencido_reinicia_el_conteo(monkeypatch):
-    usuario = _usuario(intentos_fallidos=3, bloqueado_hasta="2026-12-01", bloqueado=False)
-    conexion = _usar(monkeypatch, iniciarSesion, ConexionFalsa([usuario]))
+def test_si_otro_intento_ya_la_bloqueo_responde_los_minutos_que_faltan(monkeypatch):
+    _usar(monkeypatch, iniciarSesion, ConexionFalsa([_usuario()], _fallo(bloqueado=True, minutos=29)))
     resp = iniciarSesion.lambda_handler(_login(contrasena="otra1234"), None)
-    assert resp["statusCode"] == 401
-    assert conexion.consultas[1][1] == [1, False, 30, 2]
+    assert resp["statusCode"] == 429
+    assert "29 minutos" in json.loads(resp["body"])["error"]
 
 
 def test_login_correcto_reinicia_los_intentos(monkeypatch):
