@@ -22,7 +22,6 @@ from common.validaciones import leer_cuerpo
 SQL_USUARIO = """
     SELECT u.id_usuario, u.nombre, u.correo, u.hash_contrasena, u.rol, u.id_productor,
            u.debe_cambiar_contrasena, p.estatus AS estatus_productor,
-           u.intentos_fallidos, u.bloqueado_hasta,
            COALESCE(u.bloqueado_hasta > now(), FALSE) AS bloqueado,
            CEIL(COALESCE(EXTRACT(EPOCH FROM (u.bloqueado_hasta - now())), 0) / 60) AS minutos_bloqueo
     FROM usuarios u
@@ -33,11 +32,30 @@ SQL_ACCESO = (
     "UPDATE usuarios SET ultimo_acceso = now(), intentos_fallidos = 0, bloqueado_hasta = NULL "
     "WHERE id_usuario = %s"
 )
-SQL_FALLO = (
-    "UPDATE usuarios SET intentos_fallidos = %s, "
-    "bloqueado_hasta = CASE WHEN %s THEN now() + make_interval(mins => %s) ELSE NULL END "
-    "WHERE id_usuario = %s"
-)
+# Registra un intento fallido en un solo UPDATE, para que dos intentos al mismo tiempo
+# no se pisen: Postgres bloquea la fila y el segundo UPDATE recalcula sobre el valor que
+# dejó el primero (antes el conteo se calculaba en Python y uno de los dos se perdía).
+#   - Si la cuenta ya quedó bloqueada (lo hizo otro intento simultáneo): no cambia nada.
+#   - Si tenía un bloqueo ya vencido: el conteo empieza de nuevo en 1.
+#   - Si no: suma 1. Al llegar a MAX_INTENTOS se bloquea MINUTOS_BLOQUEO minutos.
+# En el SET todas las columnas se leen con su valor ANTERIOR, por eso se repite la cuenta.
+SQL_FALLO = """
+    UPDATE usuarios SET
+        intentos_fallidos = CASE
+            WHEN bloqueado_hasta > now() THEN intentos_fallidos
+            WHEN bloqueado_hasta IS NOT NULL THEN 1
+            ELSE intentos_fallidos + 1
+        END,
+        bloqueado_hasta = CASE
+            WHEN bloqueado_hasta > now() THEN bloqueado_hasta
+            WHEN (CASE WHEN bloqueado_hasta IS NOT NULL THEN 1 ELSE intentos_fallidos + 1 END)
+                 >= %(maximo)s THEN now() + make_interval(mins => %(minutos)s)
+            ELSE NULL
+        END
+    WHERE id_usuario = %(id_usuario)s
+    RETURNING COALESCE(bloqueado_hasta > now(), FALSE) AS bloqueado,
+              CEIL(COALESCE(EXTRACT(EPOCH FROM (bloqueado_hasta - now())), 0) / 60) AS minutos_bloqueo
+"""
 
 MAX_INTENTOS = 3
 MINUTOS_BLOQUEO = 30
@@ -67,13 +85,13 @@ def lambda_handler(evento, contexto, sesion):
         if usuario is None or not correcta:
             if usuario is None:
                 return error(401, CREDENCIALES_INCORRECTAS)
-            # Un bloqueo ya vencido (bloqueado_hasta con fecha pasada) reinicia el conteo.
-            previos = 0 if usuario.get("bloqueado_hasta") else usuario.get("intentos_fallidos") or 0
-            intentos = previos + 1
-            se_bloquea = intentos >= MAX_INTENTOS
-            cursor.execute(SQL_FALLO, [intentos, se_bloquea, MINUTOS_BLOQUEO, usuario["id_usuario"]])
-            if se_bloquea:
-                return error(429, CUENTA_BLOQUEADA.format(MINUTOS_BLOQUEO))
+            cursor.execute(
+                SQL_FALLO,
+                {"maximo": MAX_INTENTOS, "minutos": MINUTOS_BLOQUEO, "id_usuario": usuario["id_usuario"]},
+            )
+            fallo = cursor.fetchone()
+            if fallo and fallo["bloqueado"]:
+                return error(429, CUENTA_BLOQUEADA.format(int(fallo["minutos_bloqueo"] or MINUTOS_BLOQUEO)))
             return error(401, CREDENCIALES_INCORRECTAS)
         if usuario["rol"] == "productor" and usuario["estatus_productor"] != "activo":
             return error(403, "Tu cuenta está dada de baja. Comunícate con el administrador.")

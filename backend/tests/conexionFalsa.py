@@ -11,7 +11,9 @@ class CursorFalso:
         self._filas = []
 
     def execute(self, sql, valores=None):
-        self.conexion.consultas.append((" ".join(sql.split()), list(valores or [])))
+        # Los parámetros con nombre (%(x)s) se guardan como diccionario; los demás, como lista.
+        guardados = dict(valores) if isinstance(valores, dict) else list(valores or [])
+        self.conexion.consultas.append((" ".join(sql.split()), guardados))
         numero = len(self.conexion.consultas)
         if self.conexion.error and (self.conexion.error_en is None or numero == self.conexion.error_en):
             raise self.conexion.error
