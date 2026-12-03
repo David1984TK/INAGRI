@@ -46,6 +46,7 @@ RUTAS = [
     ("PUT", "/productores/{id}", "lambdas.catalogo.actualizarProductor"),
     ("DELETE", "/productores/{id}", "lambdas.catalogo.eliminarProductor"),
     ("GET", "/productores/{id}/parcelas", "lambdas.catalogo.obtenerParcelasProductor"),
+    ("GET", "/cultivos", "lambdas.catalogo.obtenerCultivos"),
     ("GET", "/parcelas", "lambdas.catalogo.obtenerParcelas"),
     ("POST", "/parcelas", "lambdas.catalogo.crearParcela"),
     ("GET", "/parcelas/{id}", "lambdas.catalogo.obtenerParcelas"),

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useAvisos } from '../../hooks/useAvisos'
+import { mensajeDeError } from '../../services/api'
 import { registrarLectura } from '../../services/parcelas'
 import { horaActual, horaDeHoyAISO } from '../../utils/fechas'
 import Campo from '../Campo'
@@ -22,6 +23,10 @@ function validar(f) {
   else if (horaEnFuturo(f.horaHumedad)) errores.horaHumedad = 'No puede ser futura.'
   if (!f.horaTemperatura) errores.horaTemperatura = 'Elige la hora.'
   else if (horaEnFuturo(f.horaTemperatura)) errores.horaTemperatura = 'No puede ser futura.'
+  // Cada lectura guarda humedad y temperatura juntas, con una sola hora.
+  else if (f.horaHumedad && f.horaTemperatura !== f.horaHumedad) {
+    errores.horaTemperatura = 'Usa la misma hora que la humedad: se guardan juntas.'
+  }
   return errores
 }
 
@@ -45,8 +50,13 @@ export default function VentanaAgregarDatos({ sensores, idSensorInicial, alCerra
   const sinSensores = sensores !== null && lista.length === 0
 
   function cambiar(campo, valor) {
-    setFormulario((f) => ({ ...f, [campo]: valor }))
-    setErrores((e) => ({ ...e, [campo]: undefined }))
+    setFormulario((f) => {
+      const siguiente = { ...f, [campo]: valor }
+      // La hora de la temperatura sigue a la de la humedad mientras sean iguales.
+      if (campo === 'horaHumedad' && f.horaTemperatura === f.horaHumedad) siguiente.horaTemperatura = valor
+      return siguiente
+    })
+    setErrores((e) => ({ ...e, [campo]: undefined, ...(campo === 'horaHumedad' ? { horaTemperatura: undefined } : {}) }))
   }
 
   async function enviar(evento) {
@@ -61,15 +71,14 @@ export default function VentanaAgregarDatos({ sensores, idSensorInicial, alCerra
         id_sensor: sensor.id_sensor,
         id_parcela: sensor.id_parcela,
         humedad: Number(formulario.humedad),
-        hora_humedad: horaDeHoyAISO(formulario.horaHumedad),
         temperatura: Number(formulario.temperatura),
-        hora_temperatura: horaDeHoyAISO(formulario.horaTemperatura),
+        fecha_hora: horaDeHoyAISO(formulario.horaHumedad),
       })
       mostrar({ titulo: 'Registro guardado', mensaje: 'Se guardó correctamente.' })
       alGuardar()
     } catch (error) {
       console.error(error)
-      mostrar({ tipo: 'error', titulo: 'No se pudo guardar', mensaje: 'Intenta de nuevo en un momento.' })
+      mostrar({ tipo: 'error', titulo: 'No se pudo guardar', mensaje: mensajeDeError(error) })
       setGuardando(false)
     }
   }

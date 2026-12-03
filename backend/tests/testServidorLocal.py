@@ -27,7 +27,7 @@ def test_encuentra_la_lambda_de_cada_ruta(metodo, camino, modulo, parametros):
 
 
 def test_ruta_desconocida():
-    assert servidorLocal.buscar_ruta("GET", "/cultivos") is None
+    assert servidorLocal.buscar_ruta("GET", "/ciclos") is None
     assert servidorLocal.buscar_ruta("PATCH", "/productores/1") is None
 
 

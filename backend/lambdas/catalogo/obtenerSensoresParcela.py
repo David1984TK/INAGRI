@@ -19,15 +19,15 @@ from common.respuestas import error, respuesta
 SQL_PARCELA = """
     SELECT pa.id_parcela, pa.id_productor, pr.nombre AS productor, pa.nombre, pa.ubicacion,
            pa.superficie_ha,
-           c.id_ciclo, c.fecha_siembra, c.fecha_cosecha_estimada,
+           c.id_ciclo, c.id_cultivo, c.estado AS estado_ciclo, c.fecha_siembra, c.fecha_cosecha_estimada,
            cu.nombre AS cultivo, cu.humedad_min, cu.humedad_max, cu.temp_min, cu.temp_max
     FROM parcelas pa
     JOIN productores pr ON pr.id_productor = pa.id_productor
     LEFT JOIN LATERAL (
-        SELECT cs.id_ciclo, cs.id_cultivo, cs.fecha_siembra, cs.fecha_cosecha_estimada
+        SELECT cs.id_ciclo, cs.id_cultivo, cs.fecha_siembra, cs.fecha_cosecha_estimada, cs.estado
         FROM ciclos_siembra cs
-        WHERE cs.id_parcela = pa.id_parcela AND cs.estado = 'en_curso'
-        ORDER BY cs.fecha_siembra DESC
+        WHERE cs.id_parcela = pa.id_parcela AND cs.estado IN ('planeado', 'en_curso')
+        ORDER BY (cs.estado = 'en_curso') DESC, cs.fecha_siembra DESC
         LIMIT 1
     ) c ON TRUE
     LEFT JOIN cultivos cu ON cu.id_cultivo = c.id_cultivo

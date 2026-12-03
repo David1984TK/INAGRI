@@ -19,8 +19,10 @@ from common.monitoreo import (
     REQUIERE_ATENCION,
     ahora_utc,
     estado_parcela,
+    lecturas_recientes,
     rango_ideal,
     resumen_ciclo,
+    tendencia,
     ultimas_lecturas,
 )
 from common.rds import obtener_conexion, transaccion
@@ -29,17 +31,17 @@ from common.respuestas import error, respuesta
 SQL_PRODUCTOR = (
     "SELECT id_productor, nombre, comunidad, estatus FROM productores WHERE id_productor = %s"
 )
-# LATERAL: por cada parcela trae solo su ciclo en curso más reciente.
+# LATERAL: por cada parcela trae solo su ciclo actual: el en curso o, si no hay, el planeado más reciente.
 SQL_PARCELAS = """
     SELECT pa.id_parcela, pa.nombre, pa.ubicacion, pa.superficie_ha,
-           c.id_ciclo, c.fecha_siembra, c.fecha_cosecha_estimada,
+           c.id_ciclo, c.id_cultivo, c.estado AS estado_ciclo, c.fecha_siembra, c.fecha_cosecha_estimada,
            cu.nombre AS cultivo, cu.humedad_min, cu.humedad_max, cu.temp_min, cu.temp_max
     FROM parcelas pa
     LEFT JOIN LATERAL (
-        SELECT cs.id_ciclo, cs.id_cultivo, cs.fecha_siembra, cs.fecha_cosecha_estimada
+        SELECT cs.id_ciclo, cs.id_cultivo, cs.fecha_siembra, cs.fecha_cosecha_estimada, cs.estado
         FROM ciclos_siembra cs
-        WHERE cs.id_parcela = pa.id_parcela AND cs.estado = 'en_curso'
-        ORDER BY cs.fecha_siembra DESC
+        WHERE cs.id_parcela = pa.id_parcela AND cs.estado IN ('planeado', 'en_curso')
+        ORDER BY (cs.estado = 'en_curso') DESC, cs.fecha_siembra DESC
         LIMIT 1
     ) c ON TRUE
     LEFT JOIN cultivos cu ON cu.id_cultivo = c.id_cultivo
@@ -73,19 +75,23 @@ def lambda_handler(evento, contexto, sesion):
         cursor.execute(SQL_SENSORES, [id_productor])
         sensores = cursor.fetchall()
 
+    ahora = ahora_utc()
+    ids_sensores = [s["id_sensor"] for s in sensores]
     with operacion(ERROR_LECTURAS):
-        lecturas = ultimas_lecturas(obtener_tabla(), [s["id_sensor"] for s in sensores])
+        tabla = obtener_tabla()
+        lecturas = ultimas_lecturas(tabla, ids_sensores)
+        recientes = lecturas_recientes(tabla, ids_sensores, ahora)
 
     # Se agrupan los sensores por parcela una sola vez (antes se recorría la lista por cada parcela).
     sensores_por_parcela = defaultdict(list)
     for sensor in sensores:
         sensores_por_parcela[sensor["id_parcela"]].append(sensor)
 
-    ahora = ahora_utc()
     lista = []
     for fila in parcelas:
         rango = rango_ideal(fila)
-        estado, _ = estado_parcela(sensores_por_parcela[fila["id_parcela"]], lecturas, ahora, rango)
+        sensores_parcela = sensores_por_parcela[fila["id_parcela"]]
+        estado, _ = estado_parcela(sensores_parcela, lecturas, ahora, rango)
         lista.append(
             {
                 "id_parcela": fila["id_parcela"],
@@ -95,6 +101,8 @@ def lambda_handler(evento, contexto, sesion):
                 "ciclo": resumen_ciclo(fila),
                 "rango_ideal": rango,
                 **estado,
+                # Promedio por hora de las últimas 24 h, para las minigráficas de la tarjeta.
+                "tendencia": tendencia(recientes, [s["id_sensor"] for s in sensores_parcela], ahora),
             }
         )
 

@@ -43,3 +43,9 @@ export async function peticion(metodo, ruta, cuerpo) {
   }
   return datos
 }
+
+// Mensaje para mostrar al usuario: el de la API si lo hay; si es otro tipo de error
+// (un fallo del código), uno genérico, para no enseñar detalles técnicos.
+export function mensajeDeError(error, porDefecto = 'Intenta de nuevo en un momento.') {
+  return error instanceof ErrorApi ? error.message : porDefecto
+}

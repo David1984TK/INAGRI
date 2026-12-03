@@ -7,18 +7,22 @@ Lo usan las pantallas Mis parcelas y Detalle de parcela:
 - Avance del ciclo de siembra ("día 34 de 127").
 """
 import os
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 
 from boto3.dynamodb.conditions import Key
 
-from common.fechas import parsear_fecha
+from common.fechas import formatear_fecha, parsear_fecha
 
 # Un sensor se marca "sin señal" si no manda lecturas en este tiempo (los sensores mandan cada 5 min).
 MINUTOS_SIN_SENAL = int(os.environ.get("MINUTOS_SIN_SENAL", "15"))
 
 # Morelos usa la hora del centro de México, UTC-6 todo el año (ya no hay horario de verano).
 ZONA_MEXICO = timezone(timedelta(hours=-6))
+
+# Las minigráficas de Mis parcelas muestran el promedio por hora de las últimas 24 horas.
+HORAS_TENDENCIA = 24
 
 EN_LINEA, SIN_SENAL, INACTIVO = "en_linea", "sin_senal", "inactivo"
 OPTIMA, REQUIERE_ATENCION, SIN_DATOS = "optima", "requiere_atencion", "sin_datos"
@@ -39,6 +43,56 @@ def ultimas_lecturas(tabla, ids_sensores):
         )
         elementos = respuesta.get("Items", [])
         resultado[id_sensor] = elementos[0] if elementos else None
+    return resultado
+
+
+def consultar_rango(tabla, id_sensor, desde, hasta, descendente=True):
+    """Lecturas de un sensor entre dos fechas ISO 8601 (texto). Un solo Query, paginado.
+
+    Lo usan GET /sensores/{id}/lecturas y la tendencia de Mis parcelas.
+    """
+    argumentos = {
+        "KeyConditionExpression": Key("id_sensor").eq(id_sensor) & Key("fecha_hora").between(desde, hasta),
+        "ScanIndexForward": not descendente,
+    }
+    items = []
+    while True:
+        resultado = tabla.query(**argumentos)
+        items.extend(resultado.get("Items", []))
+        ultima = resultado.get("LastEvaluatedKey")
+        if not ultima:
+            return items
+        argumentos["ExclusiveStartKey"] = ultima
+
+
+def lecturas_recientes(tabla, ids_sensores, ahora, horas=HORAS_TENDENCIA):
+    """Regresa {id_sensor: [lecturas]} de las últimas `horas` horas de cada sensor."""
+    desde, hasta = formatear_fecha(ahora - timedelta(hours=horas)), formatear_fecha(ahora)
+    return {id_sensor: consultar_rango(tabla, id_sensor, desde, hasta) for id_sensor in ids_sensores}
+
+
+def tendencia(lecturas_por_sensor, ids_sensores, ahora, horas=HORAS_TENDENCIA):
+    """Promedio por hora de los sensores indicados, de la más antigua a la más reciente.
+
+    Regresa {"humedad": [...], "temperatura": [...]}; las horas sin lecturas se omiten.
+    """
+    desde = ahora - timedelta(hours=horas)
+    cubetas = defaultdict(lambda: {"humedad": [], "temperatura": []})
+    for id_sensor in ids_sensores:
+        for lectura in lecturas_por_sensor.get(id_sensor, []):
+            fecha = parsear_fecha(lectura.get("fecha_hora"))
+            if fecha is None or not desde <= fecha <= ahora:
+                continue
+            hora = min(int((fecha - desde).total_seconds() // 3600), horas - 1)
+            for campo in ("humedad", "temperatura"):
+                if lectura.get(campo) is not None:
+                    cubetas[hora][campo].append(Decimal(str(lectura[campo])))
+
+    resultado = {"humedad": [], "temperatura": []}
+    for hora in sorted(cubetas):
+        for campo, valores in cubetas[hora].items():
+            if valores:
+                resultado[campo].append(float(_redondear(sum(valores) / len(valores))))
     return resultado
 
 
@@ -85,7 +139,12 @@ def revisar_rango(humedad, temperatura, rango):
 
 
 def rango_ideal(fila):
-    """Saca el rango del cultivo de una fila con humedad_min, humedad_max, temp_min y temp_max."""
+    """Saca el rango del cultivo de una fila con humedad_min, humedad_max, temp_min y temp_max.
+
+    Un ciclo apenas planeado todavía no está sembrado: no hay rango que vigilar.
+    """
+    if fila.get("estado_ciclo") == "planeado":
+        return None
     campos = ("humedad_min", "humedad_max", "temp_min", "temp_max")
     if all(fila.get(c) is None for c in campos):
         return None
@@ -104,7 +163,9 @@ def resumen_ciclo(fila, hoy=None):
         dia_actual = min(dia_actual, dias_totales)
     return {
         "id_ciclo": fila["id_ciclo"],
+        "id_cultivo": fila.get("id_cultivo"),
         "cultivo": fila.get("cultivo"),
+        "estado": fila.get("estado_ciclo") or "en_curso",
         "fecha_siembra": siembra.isoformat(),
         "fecha_cosecha_estimada": cosecha.isoformat() if cosecha else None,
         "dia_actual": max(dia_actual, 0),

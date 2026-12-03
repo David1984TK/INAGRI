@@ -100,6 +100,7 @@ Todos piden sesión (`Authorization: Bearer <token>`) salvo el login. Sin token 
 | PUT | `/productores/{id}` | `catalogo/actualizarProductor` | RDS | Administrador; productor: sus datos, sin `estatus` |
 | DELETE | `/productores/{id}` | `catalogo/eliminarProductor` | RDS | Administrador |
 | GET | `/productores/{id}/parcelas` (Mis parcelas) | `catalogo/obtenerParcelasProductor` | RDS + DynamoDB | Administrador; productor: lo suyo |
+| GET | `/cultivos` | `catalogo/obtenerCultivos` | RDS | Administrador y productor |
 | GET | `/parcelas` | `catalogo/obtenerParcelas` | RDS | Administrador (todas); productor (las suyas) |
 | GET | `/parcelas/{id}` | `catalogo/obtenerParcelas` | RDS | Administrador; productor: lo suyo |
 | GET | `/parcelas/{id}/sensores` (Detalle de parcela) | `catalogo/obtenerSensoresParcela` | RDS + DynamoDB | Administrador; productor: lo suyo |
@@ -111,6 +112,10 @@ Todos piden sesión (`Authorization: Bearer <token>`) salvo el login. Sin token 
 
 Estas dos Lambdas juntan las dos bases: de RDS sacan las parcelas, el ciclo en curso, el rango ideal del cultivo y los sensores, y de DynamoDB la última lectura de cada sensor (una consulta con `Limit=1` por sensor). La lógica está en `common/monitoreo.py`:
 
+- `POST /parcelas` y `PUT /parcelas/{id}` aceptan además `ciclo`: `{"id_cultivo", "fecha_siembra", "fecha_cosecha_estimada", "estado"}` (fechas `AAAA-MM-DD`; `estado` es `planeado`, `en_curso`, `cosechado` o `cancelado`). Se guarda en la misma transacción que la parcela: actualiza el ciclo planeado o en curso, o crea uno. 404 si el cultivo no existe.
+- `DELETE /parcelas/{id}` borra también los ciclos de siembra de la parcela. Solo responde 409 si la parcela todavía tiene sensores asignados.
+- Cada parcela muestra su ciclo actual: el en curso o, si no hay, el planeado. Un ciclo planeado todavía no genera alertas de rango.
+- Mis parcelas regresa en cada parcela `tendencia: {"humedad": [...], "temperatura": [...]}` con el promedio por hora de sus sensores en las últimas 24 h, para las minigráficas.
 - Un sensor está `en_linea` si mandó una lectura en los últimos 15 minutos (`MINUTOS_SIN_SENAL`), `sin_senal` si no, e `inactivo` si se dio de baja.
 - La parcela usa el promedio de la última lectura de sus sensores en línea.
 - La parcela queda en `requiere_atencion` si la humedad o la temperatura salen del rango ideal del cultivo, o si tiene sensores sin señal. Si no hay ningún sensor en línea queda en `sin_datos`, y si todo está bien en `optima`.

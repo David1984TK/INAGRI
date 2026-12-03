@@ -157,3 +157,40 @@ def test_sensor_inactivo_no_cuenta_como_sin_senal():
     estado, _ = monitoreo.estado_parcela(sensores, {1: _lectura(1, 50, 20)}, AHORA, RANGO_FRIJOL)
     assert estado["sensores"] == {"total": 2, "en_linea": 1, "sin_senal": 0, "inactivos": 1}
     assert estado["estado"] == "optima"
+
+
+# ---------- Tendencia de 24 h y ciclo planeado ----------
+
+def test_tendencia_promedia_por_hora_y_ordena_de_antigua_a_reciente():
+    from common.monitoreo import tendencia
+
+    ahora = datetime(2026, 11, 26, 18, 0, tzinfo=timezone.utc)
+    lecturas = {
+        1: [{"fecha_hora": "2026-11-26T16:10:00Z", "humedad": Decimal("40"), "temperatura": Decimal("20")},
+            {"fecha_hora": "2026-11-26T17:30:00Z", "humedad": Decimal("30"), "temperatura": Decimal("24")}],
+        2: [{"fecha_hora": "2026-11-26T16:40:00Z", "humedad": Decimal("50"), "temperatura": Decimal("22")},
+            {"fecha_hora": "2026-11-25T12:00:00Z", "humedad": Decimal("99"), "temperatura": Decimal("99")}],  # fuera de 24 h
+        9: [{"fecha_hora": "2026-11-26T17:00:00Z", "humedad": Decimal("10"), "temperatura": Decimal("10")}],  # otra parcela
+    }
+    resultado = tendencia(lecturas, [1, 2], ahora)
+    assert resultado == {"humedad": [45.0, 30.0], "temperatura": [21.0, 24.0]}
+
+
+def test_tendencia_sin_lecturas_regresa_listas_vacias():
+    from common.monitoreo import tendencia
+
+    ahora = datetime(2026, 11, 26, 18, 0, tzinfo=timezone.utc)
+    assert tendencia({}, [1, 2], ahora) == {"humedad": [], "temperatura": []}
+
+
+def test_ciclo_planeado_no_tiene_rango_ni_alertas():
+    from common.monitoreo import rango_ideal, resumen_ciclo
+
+    fila = {"id_ciclo": 5, "id_cultivo": 2, "estado_ciclo": "planeado", "cultivo": "Frijol",
+            "fecha_siembra": date(2026, 12, 20), "fecha_cosecha_estimada": date(2027, 3, 20),
+            "humedad_min": Decimal("40"), "humedad_max": Decimal("65"),
+            "temp_min": Decimal("15"), "temp_max": Decimal("28")}
+    assert rango_ideal(fila) is None
+    ciclo = resumen_ciclo(fila, hoy=date(2026, 12, 3))
+    assert ciclo["estado"] == "planeado" and ciclo["id_cultivo"] == 2
+    assert ciclo["dia_actual"] == 0  # todavía no se siembra
