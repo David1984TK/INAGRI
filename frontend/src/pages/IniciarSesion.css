@@ -375,3 +375,142 @@
 .login-page .reenviar:hover {
   color: var(--verde-boton);
 }
+/* ---------- Crear cuenta, cambiar contraseña y mensajes ---------- */
+.login-page .login-card label .opcional {
+  font-weight: 500;
+  color: var(--texto-suave);
+}
+
+/* Crear cuenta tiene más campos: la tarjeta es un poco más compacta para que quepa sin scroll. */
+.login-page .login-card.registro {
+  padding-top: 36px;
+  padding-bottom: 40px;
+}
+
+.login-page .registro .login-logo {
+  width: 180px;
+  margin-bottom: 18px;
+}
+
+.login-page .registro .subtitulo {
+  margin-bottom: 24px;
+}
+
+.login-page .registro .campo {
+  height: 56px;
+  margin-bottom: 16px;
+}
+
+.login-page .fila-campos {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.login-page .fila-campos > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.login-page .campo input:invalid:not(:placeholder-shown) {
+  color: #b42318;
+}
+
+/* Requisitos de la contraseña: se ponen en verde al cumplirse. */
+.login-page .reglas {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: -2px 0 4px;
+  font-size: 0.86rem;
+  color: var(--texto-suave);
+}
+
+.login-page .reglas li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  transition: color 0.2s;
+}
+
+.login-page .regla-marca {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #dfe7e2;
+  color: transparent;
+  transition: background 0.2s, color 0.2s;
+}
+
+.login-page .reglas li.cumple {
+  color: var(--verde-boton);
+  font-weight: 600;
+}
+
+.login-page .reglas li.cumple .regla-marca {
+  background: var(--verde-boton);
+  color: #fff;
+}
+
+/* Aviso de error (credenciales, cuenta bloqueada, correo repetido, sin conexión). */
+.login-page .aviso-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: -12px 0 22px;
+  padding: 12px 16px;
+  border-radius: 16px;
+  background: rgba(254, 228, 226, 0.9);
+  border: 1px solid #fecdca;
+  color: #b42318;
+  font-size: 0.92rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.login-page .aviso-error svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.login-page .btn-login:disabled {
+  cursor: not-allowed;
+  filter: saturate(0.55) brightness(1.05);
+  box-shadow: none;
+  transform: none;
+}
+
+/* "¿No tienes cuenta? Crear cuenta" debajo del botón. */
+.login-page .pie-registro {
+  margin-top: 24px;
+  text-align: center;
+  font-size: 0.95rem;
+  color: var(--texto-suave);
+}
+
+.login-page .enlace {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 700;
+  color: var(--verde-boton);
+}
+
+.login-page .enlace:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 520px) {
+  .login-page .fila-campos {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}

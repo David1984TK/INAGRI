@@ -1,37 +1,16 @@
 import { useState } from 'react'
+import { Navigate, useNavigate } from 'react-router-dom'
 import logo from '../assets/logo-inagri.png'
+import AvisoError from '../components/login/AvisoError'
+import CampoLogin from '../components/login/CampoLogin'
+import { IconoCandado, IconoCorreo, IconoFlecha } from '../components/login/Iconos'
+import { iniciarSesion, sesionCompleta } from '../services/sesion'
+import CambiarContrasena from './CambiarContrasena'
+import CrearCuenta from './CrearCuenta'
 import './IniciarSesion.css'
 import RecuperarPassword from './RecuperarPassword'
 
-/* ---------- Iconos ---------- */
-const IconoCorreo = () => (
-  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-    <rect x="3" y="5" width="18" height="14" rx="3" />
-    <path d="m4 8 8 6 8-6" />
-  </svg>
-)
-
-const IconoCandado = () => (
-  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-    <rect x="4" y="11" width="16" height="10" rx="3" />
-    <path d="M8 11V8a4 4 0 0 1 8 0v3" />
-  </svg>
-)
-
-const IconoOjo = ({ oculto }) => (
-  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
-    <circle cx="12" cy="12" r="3" />
-    {oculto && <path d="m3 3 18 18" />}
-  </svg>
-)
-
-const IconoFlecha = () => (
-  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M5 12h14M13 6l6 6-6 6" />
-  </svg>
-)
-
+/* ---------- Iconos de las tarjetas decorativas ---------- */
 const IconoGota = () => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
     <path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11Z" />
@@ -67,16 +46,46 @@ const Grafica = ({ puntos }) => {
 
 /* ---------- Componente principal ---------- */
 function IniciarSesion() {
+  const navigate = useNavigate()
   const [correo, setCorreo] = useState('')
   const [password, setPassword] = useState('')
-  const [verPassword, setVerPassword] = useState(false)
+  // 'login' | 'recuperar' | 'registro' | 'cambiar' (contraseña temporal)
   const [vista, setVista] = useState('login')
+  const [enviando, setEnviando] = useState(false)
+  const [error, setError] = useState('')
 
-  const handleSubmit = (e) => {
+  // Con sesión ya iniciada no tiene caso mostrar el login.
+  if (vista === 'login' && sesionCompleta()) {
+    return <Navigate to="/parcelas" replace />
+  }
+
+  const entrar = () => {
+    window.scrollTo(0, 0)
+    navigate('/parcelas', { replace: true })
+  }
+
+  const irA = (nueva) => {
+    setError('')
+    setVista(nueva)
+  }
+
+  const handleSubmit = async (e) => {
     e.preventDefault()
-    // Aquí conectarás con tu backend (Python), por ejemplo:
-    // fetch('http://localhost:8000/login', { method: 'POST', ... })
-    console.log({ correo, password })
+    if (enviando) return
+    setEnviando(true)
+    setError('')
+    try {
+      const usuario = await iniciarSesion(correo.trim(), password)
+      if (usuario.debe_cambiar_contrasena) {
+        setVista('cambiar')
+      } else {
+        entrar()
+      }
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setEnviando(false)
+    }
   }
 
   return (
@@ -120,57 +129,60 @@ function IniciarSesion() {
         </div>
       </div>
 
-      {vista === 'recuperar' ? (
-        <RecuperarPassword onVolver={() => setVista('login')} />
-      ) : (
-      <form className="login-card" onSubmit={handleSubmit}>
-        <img src={logo} alt="INAGRI Monitoreo Agrícola" className="login-logo" />
+      {vista === 'recuperar' && <RecuperarPassword onVolver={() => irA('login')} />}
 
-        <h1>Bienvenido</h1>
-        <p className="subtitulo">Entra a tu cuenta de INAGRI.</p>
+      {vista === 'registro' && <CrearCuenta onVolver={() => irA('login')} alEntrar={entrar} />}
 
-        <label htmlFor="correo">Correo</label>
-        <div className="campo">
-          <span className="campo-icono"><IconoCorreo /></span>
-          <input
-            id="correo"
-            type="email"
+      {vista === 'cambiar' && (
+        <CambiarContrasena contrasenaActual={password} onVolver={() => irA('login')} alEntrar={entrar} />
+      )}
+
+      {vista === 'login' && (
+        <form className="login-card" onSubmit={handleSubmit}>
+          <img src={logo} alt="INAGRI Monitoreo Agrícola" className="login-logo" />
+
+          <h1>Bienvenido</h1>
+          <p className="subtitulo">Entra a tu cuenta de INAGRI.</p>
+
+          <AvisoError mensaje={error} />
+
+          <CampoLogin
+            etiqueta="Correo"
+            icono={<IconoCorreo />}
+            tipo="email"
             placeholder="correo@ejemplo.com"
+            autoComplete="email"
             value={correo}
             onChange={(e) => setCorreo(e.target.value)}
             required
           />
-        </div>
 
-        <label htmlFor="password">Contraseña</label>
-        <div className="campo">
-          <span className="campo-icono"><IconoCandado /></span>
-          <input
-            id="password"
-            type={verPassword ? 'text' : 'password'}
+          <CampoLogin
+            etiqueta="Contraseña"
+            icono={<IconoCandado />}
+            tipo="password"
             placeholder="••••••••"
+            autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
           />
-          <button
-            type="button"
-            className="ojo"
-            onClick={() => setVerPassword(!verPassword)}
-            aria-label={verPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-          >
-            <IconoOjo oculto={!verPassword} />
+
+          <button type="button" className="olvido" onClick={() => irA('recuperar')}>
+            ¿Olvidaste tu contraseña?
           </button>
-        </div>
 
-        <button type="button" className="olvido" onClick={() => setVista('recuperar')}>
-          ¿Olvidaste tu contraseña?
-        </button>
+          <button type="submit" className="btn-login" disabled={enviando}>
+            {enviando ? 'Entrando…' : <>Iniciar sesión <IconoFlecha /></>}
+          </button>
 
-        <button type="submit" className="btn-login">
-          Iniciar sesión <IconoFlecha />
-        </button>
-      </form>
+          <p className="pie-registro">
+            ¿No tienes cuenta?{' '}
+            <button type="button" className="enlace" onClick={() => irA('registro')}>
+              Crear cuenta
+            </button>
+          </p>
+        </form>
       )}
     </main>
   )
