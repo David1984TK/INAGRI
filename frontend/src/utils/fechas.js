@@ -16,6 +16,21 @@ export function hoyISO() {
   return aISO(new Date())
 }
 
+// Fecha (Date) → "AAAA-MM-DD" en hora local.
+export function fechaISO(fecha) {
+  return aISO(fecha)
+}
+
+// "AAAA-MM-DD" → Date al inicio de ese día en hora local.
+export function inicioDelDia(iso) {
+  return aFechaLocal(iso)
+}
+
+// Date → ISO 8601 en UTC sin milisegundos, como lo espera el back.
+export function aISOUtc(fecha) {
+  return fecha.toISOString().replace(/\.\d{3}Z$/, 'Z')
+}
+
 export function sumarDias(iso, dias) {
   const fecha = aFechaLocal(iso)
   fecha.setDate(fecha.getDate() + dias)

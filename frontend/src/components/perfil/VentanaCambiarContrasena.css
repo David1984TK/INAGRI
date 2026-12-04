@@ -1,0 +1,62 @@
+/* Ventana Cambiar contraseña (04b y 04c) */
+.campo-ojo {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  font-size: 17px;
+  color: var(--texto-suave);
+  cursor: pointer;
+}
+
+.campo-ojo:hover {
+  background: var(--fondo-celda);
+  color: var(--texto);
+}
+
+.campo-error .bi {
+  margin-right: 2px;
+}
+
+.requisitos {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 2px;
+  list-style: none;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--texto-suave);
+}
+
+.requisitos li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.requisitos li.cumple {
+  color: #3e4e44;
+}
+
+.requisito-marca {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--gris-pista);
+  font-size: 13px;
+  color: #fff;
+  transition: background-color 0.15s;
+}
+
+.requisitos li.cumple .requisito-marca {
+  background: var(--verde-campo);
+}
