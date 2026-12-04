@@ -281,7 +281,10 @@ export default function DetalleParcela() {
           <h2 id="titulo-recientes">Lecturas recientes</h2>
           <div className="detalle-recientes-acciones">
             {sensor && <span>{nombreSensor(sensor)} · solo lectura</span>}
-            <Link to="/lecturas" className="enlace">
+            <Link
+              to={`/lecturas?parcela=${idParcela}${idSensor !== null ? `&sensor=${idSensor}` : ''}`}
+              className="enlace"
+            >
               Ver todas <i className="bi bi-arrow-right" aria-hidden="true" />
             </Link>
           </div>

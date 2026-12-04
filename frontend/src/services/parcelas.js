@@ -15,15 +15,30 @@ export async function obtenerMisParcelas(idProductor) {
   return peticion('GET', `/productores/${idProductor}/parcelas`)
 }
 
+// GET /parcelas  ->  [{ id_parcela, nombre, productor, total_sensores, ... }]
+// El administrador recibe todas; un productor, solo las suyas (pantalla Lecturas).
+export async function obtenerParcelas() {
+  const { parcelas } = await peticion('GET', '/parcelas')
+  return parcelas
+}
+
 // GET /parcelas/{idParcela}/sensores  ->  { parcela, sensores } (pantalla Detalle de parcela).
 export function obtenerDetalleParcela(idParcela) {
   return peticion('GET', `/parcelas/${idParcela}/sensores`)
 }
 
-// GET /sensores/{idSensor}/lecturas?horas=24  ->  { lecturas: [{ fecha_hora, humedad, temperatura }] },
-// la más reciente primero.
-export function obtenerLecturasSensor(idSensor, { horas = 24 } = {}) {
-  return peticion('GET', `/sensores/${idSensor}/lecturas?horas=${horas}`)
+// GET /sensores/{idSensor}/lecturas?horas=24  ->  { desde, hasta, total, lecturas: [{ fecha_hora, humedad, temperatura }] },
+// la más reciente primero. Con `desde` (y opcionalmente `hasta`), en ISO 8601, se ignora `horas`.
+// El back acepta de 1 a 168 horas y rangos de hasta 31 días.
+export function obtenerLecturasSensor(idSensor, { horas = 24, desde, hasta } = {}) {
+  const parametros = new URLSearchParams()
+  if (desde) {
+    parametros.set('desde', desde)
+    if (hasta) parametros.set('hasta', hasta)
+  } else {
+    parametros.set('horas', horas)
+  }
+  return peticion('GET', `/sensores/${idSensor}/lecturas?${parametros}`)
 }
 
 // Sensores activos del productor, cada uno con { id_sensor, descripcion, estado, id_parcela, parcela }.

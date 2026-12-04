@@ -48,6 +48,16 @@ export async function cambiarContrasena(contrasenaActual, contrasenaNueva) {
   return usuario
 }
 
+// Actualiza los datos del usuario guardados en la sesión (por ejemplo, tras editar su perfil),
+// sin tocar el token.
+export function actualizarUsuarioGuardado(cambios) {
+  const sesion = leerSesionGuardada()
+  if (!sesion) return null
+  const usuario = { ...sesion.usuario, ...cambios }
+  guardarSesion({ token: sesion.token, usuario })
+  return usuario
+}
+
 export function cerrarSesion() {
   borrarSesion()
 }
