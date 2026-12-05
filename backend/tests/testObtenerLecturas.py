@@ -4,9 +4,11 @@ from decimal import Decimal
 
 import pytest
 from botocore.exceptions import ClientError
+from psycopg2 import OperationalError
 
 from common.fechas import parsear_fecha
 from lambdas.lecturas import obtenerLecturas
+from tests.conexionFalsa import ConexionFalsa
 from tests.sesiones import admin, productor  # noqa: F401
 
 AHORA = datetime(2026, 11, 24, 21, 0, tzinfo=timezone.utc)
@@ -62,6 +64,24 @@ def _lectura(hora, humedad=40, **extra):
 
 def _usar(monkeypatch, tabla):
     monkeypatch.setattr(obtenerLecturas, "obtener_tabla", lambda: tabla)
+
+
+def _usar_rds(monkeypatch, *resultados, **opciones):
+    """Simula RDS: cada llamada a obtener_conexion regresa una conexión nueva con esas filas."""
+    conexiones = []
+
+    def conectar():
+        conexiones.append(ConexionFalsa(*resultados, **opciones))
+        return conexiones[-1]
+
+    monkeypatch.setattr(obtenerLecturas, "obtener_conexion", conectar)
+    return conexiones
+
+
+@pytest.fixture(autouse=True)
+def rds(monkeypatch):
+    """Por defecto el sensor existe y es del productor 1."""
+    return _usar_rds(monkeypatch, [{"id_productor": 1}])
 
 
 def test_consulta_las_ultimas_24_horas_por_defecto(monkeypatch):
@@ -178,3 +198,63 @@ def test_error_de_dynamodb_regresa_500(monkeypatch):
     _usar(monkeypatch, TablaFalsa(error=fallo))
     resp = obtenerLecturas.lambda_handler(_evento(), None)
     assert resp["statusCode"] == 500
+
+
+# ---------- El sensor debe existir y ser del productor ----------
+
+def test_consulta_en_rds_el_sensor_de_la_ruta(monkeypatch, rds):
+    _usar(monkeypatch, TablaFalsa())
+    obtenerLecturas.lambda_handler(_evento("7"), None)
+    sql, valores = rds[0].consultas[0]
+    assert "FROM sensores" in sql
+    assert valores == [7]
+
+
+def test_sensor_inexistente_regresa_404(monkeypatch):
+    tabla = TablaFalsa()
+    _usar(monkeypatch, tabla)
+    _usar_rds(monkeypatch, [])
+    resp = obtenerLecturas.lambda_handler(_evento("99"), None)
+    assert resp["statusCode"] == 404
+    assert json.loads(resp["body"])["error"] == "El sensor no existe."
+    assert tabla.llamadas == []
+
+
+def test_productor_no_ve_lecturas_de_sensor_ajeno(monkeypatch):
+    tabla = TablaFalsa()
+    _usar(monkeypatch, tabla)
+    _usar_rds(monkeypatch, [{"id_productor": 2}])
+    resp = obtenerLecturas.lambda_handler(_evento(sesion=productor(id_productor=1)), None)
+    assert resp["statusCode"] == 403
+    assert tabla.llamadas == []
+
+
+def test_productor_ve_lecturas_de_su_sensor(monkeypatch):
+    _usar(monkeypatch, TablaFalsa([[_lectura("20")]]))
+    resp = obtenerLecturas.lambda_handler(_evento(sesion=productor(id_productor=1)), None)
+    assert resp["statusCode"] == 200
+    assert json.loads(resp["body"])["total"] == 1
+
+
+def test_administrador_ve_lecturas_de_cualquier_sensor(monkeypatch):
+    _usar(monkeypatch, TablaFalsa([[_lectura("20")]]))
+    _usar_rds(monkeypatch, [{"id_productor": 5}])
+    resp = obtenerLecturas.lambda_handler(_evento(), None)
+    assert resp["statusCode"] == 200
+
+
+def test_parametros_invalidos_no_consultan_rds(monkeypatch, rds):
+    _usar(monkeypatch, TablaFalsa())
+    resp = obtenerLecturas.lambda_handler(_evento(horas="0"), None)
+    assert resp["statusCode"] == 400
+    assert rds == []
+
+
+def test_error_de_rds_regresa_500(monkeypatch):
+    tabla = TablaFalsa()
+    _usar(monkeypatch, tabla)
+    _usar_rds(monkeypatch, error=OperationalError("sin conexión"))
+    resp = obtenerLecturas.lambda_handler(_evento(), None)
+    assert resp["statusCode"] == 500
+    assert "sin conexión" not in resp["body"]
+    assert tabla.llamadas == []

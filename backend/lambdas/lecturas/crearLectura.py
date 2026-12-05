@@ -7,14 +7,19 @@ Quién puede registrar:
 - Un sensor, con la llave de sensores en el encabezado x-api-key. Se guarda con origen "sensor".
 - Un usuario con sesión (lectura manual, objetivo 5). Se guarda con origen "manual" y su
   id_usuario, para que después solo él (o el administrador) la pueda corregir o borrar.
+
+Antes de guardar se revisa en RDS que el sensor exista (404 si no). En una lectura manual,
+además, un productor solo puede registrar lecturas de sus propios sensores (403 si es de otro).
 """
 import os
 from datetime import datetime, timedelta, timezone
 
-from common.api import SENSOR, endpoint, exigir
+from common.api import SENSOR, ErrorHttp, endpoint, exigir
 from common.dynamo import obtener_tabla, operacion
 from common.fechas import formatear_fecha, parsear_fecha
+from common.rds import obtener_conexion, transaccion
 from common.respuestas import respuesta
+from common.sensores import SENSOR_NO_EXISTE, productor_del_sensor
 from common.validaciones import (
     entero_positivo,
     leer_cuerpo,
@@ -87,6 +92,15 @@ def validar(datos, ahora=None):
 @endpoint(acepta_sensor=True)
 def lambda_handler(evento, contexto, sesion):
     item = exigir(validar(leer_cuerpo(evento)))
+
+    with transaccion(obtener_conexion, "No se pudo consultar el sensor.") as cursor:
+        id_productor = productor_del_sensor(cursor, item["id_sensor"])
+    if id_productor is None:
+        raise ErrorHttp(404, SENSOR_NO_EXISTE)
+    # Con la llave de sensores basta con que el sensor exista; un usuario debe ser su dueño.
+    if sesion.rol != SENSOR:
+        sesion.exigir_dueno(id_productor)
+
     if sesion.rol == SENSOR:
         item["origen"] = "sensor"
     else:

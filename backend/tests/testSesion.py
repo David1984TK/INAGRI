@@ -266,11 +266,17 @@ def tabla(monkeypatch):
     return falsa
 
 
+def _sensor_de(monkeypatch, modulo, id_productor):
+    """Simula en RDS que el sensor existe y es de id_productor (una conexión nueva por llamada)."""
+    monkeypatch.setattr(modulo, "obtener_conexion", lambda: ConexionFalsa([{"id_productor": id_productor}]))
+
+
 LECTURA = {"id_sensor": 3, "humedad": 40, "temperatura": 22}
 
 
 def test_sensor_con_llave_registra_lectura(monkeypatch, tabla):
     monkeypatch.setenv("SENSOR_API_KEY", LLAVE_SENSORES)
+    _sensor_de(monkeypatch, crearLectura, 1)
     evento = _evento({"x-api-key": LLAVE_SENSORES}, cuerpo={**LECTURA, "origen": "manual"})
     assert _codigo(crearLectura.lambda_handler(evento, None)) == 201
     assert tabla.items[0]["origen"] == "sensor"  # la llave de sensores siempre es origen sensor
@@ -292,7 +298,8 @@ def test_la_llave_de_sensores_no_sirve_para_otros_endpoints(monkeypatch):
     assert _codigo(obtenerLecturas.lambda_handler(evento, None)) == 401
 
 
-def test_lectura_manual_guarda_quien_la_registro(tabla):
+def test_lectura_manual_guarda_quien_la_registro(monkeypatch, tabla):
+    _sensor_de(monkeypatch, crearLectura, 1)
     evento = _evento(productor(id_productor=1, id_usuario=2), cuerpo=LECTURA)
     assert _codigo(crearLectura.lambda_handler(evento, None)) == 201
     assert tabla.items[0]["origen"] == "manual"
@@ -327,6 +334,7 @@ def test_error_inesperado_responde_500_en_json(monkeypatch):
         raise RuntimeError("detalle interno")
 
     monkeypatch.setattr(obtenerLecturas, "obtener_tabla", explota)
+    _sensor_de(monkeypatch, obtenerLecturas, 1)
     respuesta = obtenerLecturas.lambda_handler(_evento(admin(), id_ruta=3), None)
     assert _codigo(respuesta) == 500
     assert "detalle interno" not in respuesta["body"]
