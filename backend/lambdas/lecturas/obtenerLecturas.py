@@ -6,16 +6,20 @@ Parámetros opcionales (query string):
                ignora horas. Si no se manda hasta, se usa la hora actual.
 
 Es un solo Query a DynamoDB: llave de partición id_sensor y rango sobre fecha_hora.
-Pide sesión (administrador o productor).
+Pide sesión (administrador o productor). Antes de consultar se revisa en RDS que el sensor
+exista (404 si no) y que sea del productor que pregunta (403 si es de otro). El administrador
+puede ver cualquier sensor.
 """
 from datetime import datetime, timedelta, timezone
 
-from common.api import SolicitudInvalida, endpoint, id_de_ruta
+from common.api import ErrorHttp, SolicitudInvalida, endpoint, id_de_ruta
 from common.dynamo import obtener_tabla, operacion
 from common.fechas import formatear_fecha, parsear_fecha
 from common.lecturas import lectura_publica
 from common.monitoreo import consultar_rango
+from common.rds import obtener_conexion, transaccion
 from common.respuestas import respuesta
+from common.sensores import SENSOR_NO_EXISTE, productor_del_sensor
 
 HORAS_POR_DEFECTO = 24
 HORAS_MAXIMAS = 168
@@ -59,6 +63,12 @@ def lambda_handler(evento, contexto, sesion):
     desde, hasta, problema = calcular_rango(evento.get("queryStringParameters") or {}, ahora)
     if problema:
         raise SolicitudInvalida(problema)
+
+    with transaccion(obtener_conexion, "No se pudo consultar el sensor.") as cursor:
+        id_productor = productor_del_sensor(cursor, id_sensor)
+    if id_productor is None:
+        raise ErrorHttp(404, SENSOR_NO_EXISTE)
+    sesion.exigir_dueno(id_productor)
 
     desde_texto, hasta_texto = formatear_fecha(desde), formatear_fecha(hasta)
     with operacion("No se pudieron consultar las lecturas."):

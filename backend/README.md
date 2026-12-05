@@ -121,6 +121,7 @@ Estas dos Lambdas juntan las dos bases: de RDS sacan las parcelas, el ciclo en c
 - La parcela queda en `requiere_atencion` si la humedad o la temperatura salen del rango ideal del cultivo, o si tiene sensores sin señal. Si no hay ningún sensor en línea queda en `sin_datos`, y si todo está bien en `optima`.
 - En AWS, el rol de estas dos Lambdas necesita permiso `dynamodb:Query` sobre la tabla de lecturas, además de leer el secreto de RDS.
 - En AWS, todas las Lambdas necesitan leer el secreto de la llave de los tokens (`TOKEN_SECRET_NAME`), y `crearLectura` también el de la llave de sensores (`SENSOR_API_KEY_SECRET_NAME`).
+- `crearLectura` y `obtenerLecturas` también consultan RDS (secreto `RDS_SECRET_NAME`) para revisar el sensor: su paquete debe incluir `psycopg2`, igual que las Lambdas de catálogo.
 
 ## Inicio de sesión y permisos
 
@@ -136,6 +137,7 @@ Estas dos Lambdas juntan las dos bases: de RDS sacan las parcelas, el ciclo en c
 
 - Los sensores (y `scripts/simularSensores.py`) mandan la llave de sensores en el encabezado `x-api-key`. Va en `SENSOR_API_KEY` (local) o en Secrets Manager (`SENSOR_API_KEY_SECRET_NAME`, en AWS). Esas lecturas se guardan con `origen: "sensor"`.
 - Un usuario con sesión también puede registrar lecturas (objetivo 5, lecturas manuales a una hora específica: manda `fecha_hora`). Se guardan con `origen: "manual"` y su `id_usuario`. Un productor solo puede corregir o borrar sus lecturas manuales; el administrador, cualquiera.
+- `POST /lecturas` y `GET /sensores/{id}/lecturas` revisan en RDS que el sensor exista (404 "El sensor no existe."). Un productor solo puede registrar lecturas manuales y consultar lecturas de sus propios sensores (403 si es de otro). Con la llave de sensores basta con que el sensor exista.
 
 ### Cómo está armado (para quien agregue una Lambda nueva)
 
@@ -159,7 +161,6 @@ def lambda_handler(evento, contexto, sesion):
 ### Pendiente
 
 - Los tokens no se pueden revocar: si se da de baja a un productor, su token sigue sirviendo hasta que caduque (8 horas como máximo).
-- `GET /sensores/{id}/lecturas` no revisa que el sensor sea del productor, ni `POST /lecturas` que el sensor exista: esas Lambdas solo tienen permiso sobre DynamoDB (mínimo privilegio) y no pueden consultar RDS.
 
 ## Base relacional (RDS)
 
