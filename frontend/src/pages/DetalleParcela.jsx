@@ -57,6 +57,8 @@ export default function DetalleParcela() {
   }, [idParcela, recarga])
 
   const parcela = detalle?.parcela ?? null
+  // Al volver, el administrador regresa a las parcelas del mismo productor (un productor lo ignora).
+  const rutaLista = parcela?.id_productor ? `/parcelas?productor=${parcela.id_productor}` : '/parcelas'
   const sensores = detalle?.sensores ?? []
   const sensor = sensores.find((s) => s.id_sensor === idSensorElegido) ?? sensores[0] ?? null
   const idSensor = sensor?.id_sensor ?? null
@@ -93,14 +95,14 @@ export default function DetalleParcela() {
   return (
     <>
       <nav className="migas" aria-label="Ruta">
-        <Link to="/parcelas">Mis parcelas</Link>
+        <Link to={rutaLista}>Mis parcelas</Link>
         <span aria-hidden="true">/</span>
         <span aria-current="page">{parcela?.nombre ?? 'Detalle de parcela'}</span>
       </nav>
 
       <div className="pagina-encabezado">
         <div className="detalle-titulo">
-          <Link to="/parcelas" className="detalle-regresar" aria-label="Regresar a Mis parcelas">
+          <Link to={rutaLista} className="detalle-regresar" aria-label="Regresar a Mis parcelas">
             <i className="bi bi-arrow-left" />
           </Link>
           <h1>{parcela?.nombre ?? 'Detalle de parcela'}</h1>
