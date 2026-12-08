@@ -2,7 +2,7 @@
 // La URL base va en frontend/.env como VITE_API_URL (ver .env.example). No poner secretos
 // en variables VITE_: terminan dentro del código que descarga el navegador.
 
-import { leerSesionGuardada } from './almacenSesion'
+import { borrarSesion, leerSesionGuardada } from './almacenSesion'
 
 const URL_API = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '')
 
@@ -38,6 +38,12 @@ export async function peticion(metodo, ruta, cuerpo) {
   }
 
   const datos = await respuesta.json().catch(() => null)
+  // Sesión que la API ya no acepta (token vencido, firmado con otra llave o cuenta dada de baja):
+  // se borra y se manda al login. El login y el registro no cuentan: ahí un 401 es "datos incorrectos".
+  if (respuesta.status === 401 && token && !ruta.startsWith('/auth/')) {
+    borrarSesion()
+    window.location.assign('/login')
+  }
   if (!respuesta.ok) {
     throw new ErrorApi(datos?.error || 'Ocurrió un error. Intenta de nuevo.', respuesta.status)
   }

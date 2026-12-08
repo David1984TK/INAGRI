@@ -314,3 +314,58 @@
     min-height: 200px;
   }
 }
+
+/* Selector de productor: solo lo ve el administrador (mismo estilo que los filtros de Lecturas). */
+.selector-productor {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  margin-left: auto;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: rgba(20, 83, 45, 0.06);
+  color: var(--verde-campo);
+  cursor: pointer;
+}
+
+.selector-productor:focus-within {
+  box-shadow: 0 0 0 2px var(--verde-brote);
+}
+
+.selector-productor select {
+  max-width: 260px;
+  padding-right: 20px;
+  border: none;
+  outline: none;
+  appearance: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='%2326362c' viewBox='0 0 16 16'%3E%3Cpath d='M1.6 4.6a.75.75 0 0 1 1.06 0L8 9.94l5.34-5.34a.75.75 0 1 1 1.06 1.06l-5.87 5.87a.75.75 0 0 1-1.06 0L1.6 5.66a.75.75 0 0 1 0-1.06z'/%3E%3C/svg%3E")
+    no-repeat right center;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--texto-titulo);
+  cursor: pointer;
+}
+
+.selector-productor select:disabled {
+  color: var(--texto-tenue);
+  cursor: not-allowed;
+}
+
+@media (max-width: 720px) {
+  .pagina-encabezado:has(.selector-productor) {
+    flex-wrap: wrap;
+  }
+
+  .selector-productor {
+    order: 3;
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .selector-productor select {
+    flex: 1;
+    max-width: none;
+  }
+}

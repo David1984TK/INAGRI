@@ -15,6 +15,13 @@ export async function obtenerMisParcelas(idProductor) {
   return peticion('GET', `/productores/${idProductor}/parcelas`)
 }
 
+// GET /productores  ->  [{ id_productor, nombre, estatus, total_parcelas, ... }]
+// Solo para el administrador: elige de quién ver las parcelas en Mis parcelas.
+export async function obtenerProductores() {
+  const { productores } = await peticion('GET', '/productores')
+  return productores
+}
+
 // GET /parcelas  ->  [{ id_parcela, nombre, productor, total_sensores, ... }]
 // El administrador recibe todas; un productor, solo las suyas (pantalla Lecturas).
 export async function obtenerParcelas() {
